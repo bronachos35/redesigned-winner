@@ -1,0 +1,2606 @@
+<roblox version="4">
+<Item class="Folder" referent="RBX0">
+<Properties>
+<string name="Name">Bloodrush</string>
+</Properties>
+<Item class="Folder" referent="RBX1">
+<Properties>
+<string name="Name">ReplicatedStorage</string>
+</Properties>
+<Item class="Folder" referent="RBX2">
+<Properties>
+<string name="Name">Shared</string>
+</Properties>
+<Item class="ModuleScript" referent="RBX3">
+<Properties>
+<string name="Name">Characters</string>
+<ProtectedString name="Source"><![CDATA[--!strict
+-- Character roster. Abilities are implemented in ServerScriptService/Services/AbilityService.
+export type CharacterDef = {
+	Id: string,
+	Name: string,
+	Ability: string,
+	Cooldown: number,
+	Duration: number,
+	Radius: number?,
+	Color: Color3,
+	Desc: string,
+	SlowImmune: boolean?,
+}
+
+local Characters: { Order: { string }, Data: { [string]: CharacterDef } } = {
+	Order = { "Shifter", "Phantom", "Brute", "Trickster", "Leech" },
+	Data = {
+		Shifter = {
+			Id = "Shifter", Name = "Shifter", Ability = "Soul Morph", Cooldown = 14, Duration = 4,
+			Color = Color3.fromRGB(150, 100, 210),
+			Desc = "Warp your body: +25% speed and 60% longer tag reach for 4s.",
+		},
+		Phantom = {
+			Id = "Phantom", Name = "Phantom", Ability = "Blink", Cooldown = 7, Duration = 1,
+			Color = Color3.fromRGB(120, 200, 255),
+			Desc = "Teleport forward and become untaggable for 1s.",
+		},
+		Brute = {
+			Id = "Brute", Name = "Brute", Ability = "Smash", Cooldown = 12, Duration = 0.4, Radius = 20,
+			Color = Color3.fromRGB(255, 140, 40), SlowImmune = true,
+			Desc = "Ground slam: knocks back and stuns enemies nearby. Can't be slowed.",
+		},
+		Trickster = {
+			Id = "Trickster", Name = "Trickster", Ability = "Smoke Swap", Cooldown = 12, Duration = 6,
+			Color = Color3.fromRGB(90, 255, 160),
+			Desc = "Drop a decoy. Press again within 6s to swap places with it.",
+		},
+		Leech = {
+			Id = "Leech", Name = "Leech", Ability = "Drain", Cooldown = 15, Duration = 4, Radius = 16,
+			Color = Color3.fromRGB(255, 50, 90),
+			Desc = "Slows nearby enemies by 40% and gives you +30% speed for 4s.",
+		},
+	},
+}
+
+return Characters
+]]></ProtectedString>
+</Properties>
+</Item>
+<Item class="ModuleScript" referent="RBX4">
+<Properties>
+<string name="Name">Config</string>
+<ProtectedString name="Source"><![CDATA[--!strict
+-- Bloodrush: Cursed Chase - all tuning lives here.
+local Config = {}
+
+Config.Round = {
+	MinPlayers = 2, -- set to 1 to test alone in Studio
+	Intermission = 15,
+	Duration = 180,
+	HunterFreeze = 8, -- hunters are frozen this long at round start (survivor head start)
+	PlayersPerHunter = 6,
+	EndScreenTime = 6,
+}
+
+Config.Tag = {
+	Range = 6.5,
+	HunterCooldown = 0.6,
+	InfectedStun = 1.5,
+	SpawnProtection = 3,
+	CheckRate = 20, -- server tag checks per second
+}
+
+Config.Rewards = {
+	TagCash = 15,
+	WinCash = 100,
+	HunterWinCash = 25,
+}
+
+Config.Move = {
+	BaseSpeed = 20,
+	MaxSpeed = 46,
+	JumpPower = 52,
+
+	-- momentum (0..1) maps BaseSpeed -> MaxSpeed
+	GroundGain = 0.07,
+	IdleDecay = 0.9,
+	AirDecay = 0.02,
+	CrashDecay = 0.8,
+	HopWindow = 0.18,
+	HopGain = 0.06,
+
+	-- landing / roll
+	HardLandSpeed = 48,
+	RollBuffer = 0.3,
+	RollTime = 0.4,
+
+	-- slide (flip SlideTiltDeg sign if the body leans the wrong way)
+	SlideMinSpeed = 16,
+	SlideBoost = 1.15,
+	SlideMax = 62,
+	SlideFriction = 14,
+	SlideSteer = 2.5,
+	SlideEndSpeed = 12,
+	SlideMaxTime = 1.3,
+	SlideCooldown = 0.35,
+	SlideTiltDeg = -75,
+	SlideDrop = 1.7,
+
+	-- wall-run / wall-kick
+	WallRayDist = 3.2,
+	WallRunMinSpeed = 16,
+	WallRunTime = 1.7,
+	WallRunAccel = 4,
+	WallRunMax = 50,
+	WallRunSink = 7,
+	KickRayDist = 3.4,
+	KickAway = 26,
+	KickForward = 24,
+	KickUp = 44,
+
+	-- vault
+	VaultReach = 3.4,
+	VaultMin = 2.6,
+	VaultMax = 7.2,
+	VaultTime = 0.3,
+	VaultMinSpeed = 10,
+
+	-- air dash
+	DashSpeed = 78,
+	DashTime = 0.18,
+	DashCooldown = 1.1,
+	DashMomentum = 0.1,
+
+	-- Phantom blink
+	BlinkDistance = 30,
+}
+
+return Config
+]]></ProtectedString>
+</Properties>
+</Item>
+<Item class="ModuleScript" referent="RBX5">
+<Properties>
+<string name="Name">Remotes</string>
+<ProtectedString name="Source"><![CDATA[-- Creates (server) / waits for (client) every RemoteEvent the game uses.
+local RunService = game:GetService("RunService")
+local RS = game:GetService("ReplicatedStorage")
+
+local FOLDER_NAME = "BR_Remotes"
+local NAMES = {
+	"SelectCharacter", -- client -> server (string id)
+	"UseAbility", -- client -> server (no payload; server decides everything)
+	"AbilityState", -- server -> client (readyAt serverTime, recastable)
+	"AbilityFired", -- server -> client (kind, data) for the owner's movement part
+	"Effect", -- server -> all clients (kind, data) for VFX
+	"Impulse", -- server -> client (Vector3 velocity, knockback)
+	"Notify", -- server -> client (string)
+}
+
+local Remotes = {}
+local folder = RS:FindFirstChild(FOLDER_NAME)
+
+if RunService:IsServer() then
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = FOLDER_NAME
+		folder.Parent = RS
+	end
+	for _, name in NAMES do
+		if not folder:FindFirstChild(name) then
+			local remote = Instance.new("RemoteEvent")
+			remote.Name = name
+			remote.Parent = folder
+		end
+	end
+else
+	folder = RS:WaitForChild(FOLDER_NAME)
+end
+
+for _, name in NAMES do
+	Remotes[name] = folder:WaitForChild(name)
+end
+
+return Remotes
+]]></ProtectedString>
+</Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Folder" referent="RBX6">
+<Properties>
+<string name="Name">ServerScriptService</string>
+</Properties>
+<Item class="Script" referent="RBX7">
+<Properties>
+<string name="Name">Main</string>
+<ProtectedString name="Source"><![CDATA[local RS = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+
+local Shared = RS:WaitForChild("Shared")
+require(Shared:WaitForChild("Remotes")) -- creates the remotes before any client asks for them
+
+local Services = script.Parent:WaitForChild("Services")
+local MapBuilder = require(Services:WaitForChild("MapBuilder"))
+local CharacterService = require(Services:WaitForChild("CharacterService"))
+local AbilityService = require(Services:WaitForChild("AbilityService"))
+local RoundService = require(Services:WaitForChild("RoundService"))
+
+pcall(function()
+	Players.RespawnTime = 2
+end)
+
+MapBuilder.ensure()
+CharacterService.init()
+AbilityService.init()
+RoundService.start()
+]]></ProtectedString>
+</Properties>
+</Item>
+<Item class="Folder" referent="RBX8">
+<Properties>
+<string name="Name">Services</string>
+</Properties>
+<Item class="ModuleScript" referent="RBX9">
+<Properties>
+<string name="Name">AbilityService</string>
+<ProtectedString name="Source"><![CDATA[-- Server-side ability logic. The client only ever asks "use my ability"; the server decides everything.
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+
+local Shared = RS:WaitForChild("Shared")
+local Remotes = require(Shared:WaitForChild("Remotes"))
+local CharacterService = require(script.Parent:WaitForChild("CharacterService"))
+
+local AbilityService = {}
+
+local readyAt = {} -- [Player] = server time
+local lastUse = {} -- [Player] = os.clock()
+local decoys = {} -- [Player] = { model, cf, expires }
+local decoyFolder
+
+local function getParts(player)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if char and hum and hrp and hum.Health > 0 then
+		return char, hum, hrp
+	end
+	return nil
+end
+
+local function isEnemy(a, b)
+	if a == b then
+		return false
+	end
+	local ra, rb = a:GetAttribute("Role"), b:GetAttribute("Role")
+	return ra ~= nil and rb ~= nil and ra ~= "Lobby" and rb ~= "Lobby" and ra ~= rb
+end
+
+local function fx(kind, data)
+	Remotes.Effect:FireAllClients(kind, data)
+end
+
+local function startCooldown(player, seconds)
+	local at = workspace:GetServerTimeNow() + seconds
+	readyAt[player] = at
+	Remotes.AbilityState:FireClient(player, at, false)
+end
+
+local function slow(target, key, mult, duration)
+	local def = CharacterService.GetDef(target)
+	if def and def.SlowImmune then
+		return
+	end
+	CharacterService.SetSpeedMod(target, key, mult, duration)
+end
+
+local function fade(char, transparency, duration)
+	local saved = {}
+	for _, d in char:GetDescendants() do
+		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+			saved[d] = d.Transparency
+			d.Transparency = math.max(d.Transparency, transparency)
+		end
+	end
+	task.delay(duration, function()
+		for part, original in saved do
+			if part.Parent then
+				part.Transparency = original
+			end
+		end
+	end)
+end
+
+local Abilities = {}
+
+-- Shifter (Mahito-inspired): warps the body, faster and longer reach.
+Abilities.Shifter = function(player, char, hrp, def)
+	startCooldown(player, def.Cooldown)
+	CharacterService.SetSpeedMod(player, "Morph", 1.25, def.Duration)
+	char:SetAttribute("TagRangeMult", 1.6)
+
+	local hl = Instance.new("Highlight")
+	hl.Name = "BR_Morph"
+	hl.FillColor = def.Color
+	hl.FillTransparency = 0.35
+	hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.Parent = char
+
+	local savedMaterials = {}
+	for _, d in char:GetDescendants() do
+		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+			savedMaterials[d] = d.Material
+			d.Material = Enum.Material.Neon
+		end
+	end
+	fx("Smoke", { pos = hrp.Position, color = def.Color })
+
+	task.spawn(function()
+		local t0 = os.clock()
+		while os.clock() - t0 < def.Duration and hl.Parent do
+			hl.FillColor = Color3.fromHSV(0.72 + math.random() * 0.2, 0.7, 1)
+			task.wait(0.08)
+		end
+		hl:Destroy()
+		for part, material in savedMaterials do
+			if part.Parent then
+				part.Material = material
+			end
+		end
+		if char.Parent then
+			char:SetAttribute("TagRangeMult", 1)
+		end
+	end)
+end
+
+-- Phantom: blink forward (client moves, server grants the untaggable window).
+Abilities.Phantom = function(player, char, hrp, def)
+	startCooldown(player, def.Cooldown)
+	char:SetAttribute("Untaggable", true)
+	fade(char, 0.6, def.Duration)
+	fx("Smoke", { pos = hrp.Position, color = def.Color })
+	Remotes.AbilityFired:FireClient(player, "Blink", nil)
+	task.delay(0.2, function()
+		if hrp.Parent then
+			fx("Smoke", { pos = hrp.Position, color = def.Color })
+		end
+	end)
+	task.delay(def.Duration, function()
+		if char.Parent then
+			char:SetAttribute("Untaggable", false)
+		end
+	end)
+end
+
+-- Brute: short windup, then a shockwave that knocks back and stuns enemies.
+Abilities.Brute = function(player, char, hrp, def)
+	startCooldown(player, def.Cooldown)
+	CharacterService.SetSpeedMod(player, "Windup", 0.15, def.Duration)
+	fx("Smoke", { pos = hrp.Position - Vector3.new(0, 2.5, 0), color = def.Color })
+	task.delay(def.Duration, function()
+		local c, _, root = getParts(player)
+		if not c or c ~= char then
+			return
+		end
+		local origin = root.Position
+		local radius = def.Radius or 20
+		fx("Shockwave", { pos = origin - Vector3.new(0, 2.5, 0), radius = radius, color = def.Color })
+		for _, other in Players:GetPlayers() do
+			if isEnemy(player, other) then
+				local _, _, oh = getParts(other)
+				if oh and (oh.Position - origin).Magnitude <= radius then
+					local flat = (oh.Position - origin) * Vector3.new(1, 0, 1)
+					local dir = flat.Magnitude > 0.01 and flat.Unit or root.CFrame.LookVector
+					Remotes.Impulse:FireClient(other, dir * 60 + Vector3.new(0, 45, 0))
+					CharacterService.Stun(other, 0.9)
+					slow(other, "Smash" .. player.UserId, 0.55, 2.5)
+				end
+			end
+		end
+	end)
+end
+
+-- Trickster: first press drops a decoy, second press swaps places with it.
+Abilities.Trickster = function(player, char, hrp, def)
+	local record = decoys[player]
+	if record and record.model.Parent and os.clock() < record.expires then
+		decoys[player] = nil
+		Remotes.AbilityFired:FireClient(player, "Teleport", record.cf)
+		fx("Smoke", { pos = hrp.Position, color = def.Color })
+		fx("Smoke", { pos = record.cf.Position, color = def.Color })
+		record.model:Destroy()
+		startCooldown(player, def.Cooldown)
+		return
+	end
+
+	char.Archivable = true
+	local model = char:Clone()
+	if not model then
+		return
+	end
+	for _, d in model:GetDescendants() do
+		if d:IsA("BaseScript") or d:IsA("Highlight") then
+			d:Destroy()
+		elseif d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = false
+			d.CanTouch = false
+			d.CanQuery = false
+		end
+	end
+	local mh = model:FindFirstChildOfClass("Humanoid")
+	if mh then
+		mh.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		mh.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	end
+	model.Name = player.Name .. "_Decoy"
+	model.Parent = decoyFolder
+
+	local rec = { model = model, cf = hrp.CFrame, expires = os.clock() + def.Duration }
+	decoys[player] = rec
+	Remotes.AbilityState:FireClient(player, 0, true)
+	fx("Smoke", { pos = hrp.Position, color = def.Color })
+	CharacterService.SetSpeedMod(player, "Smoke", 1.3, 1.2)
+
+	task.delay(def.Duration, function()
+		if decoys[player] == rec then
+			decoys[player] = nil
+			if model.Parent then
+				fx("Smoke", { pos = rec.cf.Position, color = def.Color })
+				model:Destroy()
+			end
+			startCooldown(player, def.Cooldown)
+		end
+	end)
+end
+
+-- Leech: slows enemies in an aura and speeds up the user.
+Abilities.Leech = function(player, char, hrp, def)
+	startCooldown(player, def.Cooldown)
+	local radius = def.Radius or 16
+	CharacterService.SetSpeedMod(player, "Drain", 1.3, def.Duration)
+	fx("Aura", { userId = player.UserId, duration = def.Duration, radius = radius, color = def.Color })
+	task.spawn(function()
+		local t0 = os.clock()
+		while os.clock() - t0 < def.Duration do
+			local c, _, root = getParts(player)
+			if not c or c ~= char then
+				break
+			end
+			for _, other in Players:GetPlayers() do
+				if isEnemy(player, other) then
+					local _, _, oh = getParts(other)
+					if oh and (oh.Position - root.Position).Magnitude <= radius then
+						slow(other, "Drain" .. player.UserId, 0.6, 0.45)
+					end
+				end
+			end
+			task.wait(0.2)
+		end
+	end)
+end
+
+function AbilityService.use(player)
+	local char, _, hrp = getParts(player)
+	if not char or not hrp then
+		return
+	end
+	if char:GetAttribute("Stunned") then
+		return
+	end
+	local state = workspace:GetAttribute("RoundState")
+	if state == "Ended" then
+		return
+	end
+	local t = os.clock()
+	if t - (lastUse[player] or 0) < 0.15 then
+		return
+	end
+	lastUse[player] = t
+
+	local def = CharacterService.GetDef(player)
+	local run = def and Abilities[def.Id]
+	if not def or not run then
+		return
+	end
+	if (readyAt[player] or 0) > workspace:GetServerTimeNow() then
+		return
+	end
+	run(player, char, hrp, def)
+end
+
+function AbilityService.reset(player)
+	readyAt[player] = 0
+	local record = decoys[player]
+	if record then
+		decoys[player] = nil
+		if record.model.Parent then
+			record.model:Destroy()
+		end
+	end
+	Remotes.AbilityState:FireClient(player, 0, false)
+end
+
+function AbilityService.init()
+	decoyFolder = workspace:FindFirstChild("Decoys")
+	if not decoyFolder then
+		decoyFolder = Instance.new("Folder")
+		decoyFolder.Name = "Decoys"
+		decoyFolder.Parent = workspace
+	end
+	Remotes.UseAbility.OnServerEvent:Connect(function(player)
+		AbilityService.use(player)
+	end)
+	CharacterService.Spawned.Event:Connect(function(player)
+		AbilityService.reset(player)
+	end)
+	CharacterService.Changed.Event:Connect(function(player)
+		AbilityService.reset(player)
+	end)
+	CharacterService.Leaving.Event:Connect(function(player)
+		AbilityService.reset(player)
+		readyAt[player] = nil
+		lastUse[player] = nil
+	end)
+end
+
+return AbilityService
+]]></ProtectedString>
+</Properties>
+</Item>
+<Item class="ModuleScript" referent="RBX10">
+<Properties>
+<string name="Name">CharacterService</string>
+<ProtectedString name="Source"><![CDATA[-- Player/character setup: R6 guard, collision groups, roles, speed modifiers, stuns, character selection.
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local PhysicsService = game:GetService("PhysicsService")
+
+local Shared = RS:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Characters = require(Shared:WaitForChild("Characters"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
+
+local CharacterService = {}
+CharacterService.Spawned = Instance.new("BindableEvent") -- (player, character)
+CharacterService.Leaving = Instance.new("BindableEvent") -- (player)
+CharacterService.Changed = Instance.new("BindableEvent") -- (player) selected character changed
+
+local speedMods = {} -- [Player] = { [key] = {mult, expires} }
+local stunUntil = {} -- [Player] = os.clock()
+local lastSelect = {} -- [Player] = os.clock()
+
+local HUNTER_COLOR = Color3.fromRGB(38, 22, 30)
+local BODY_PROPS = { "HeadColor3", "TorsoColor3", "LeftArmColor3", "RightArmColor3", "LeftLegColor3", "RightLegColor3" }
+local LIMBS = { "Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg" }
+
+local function setupCollisionGroups()
+	for _, name in { "Players", "Gore" } do
+		pcall(function()
+			PhysicsService:RegisterCollisionGroup(name)
+		end)
+	end
+	PhysicsService:CollisionGroupSetCollidable("Players", "Players", false)
+	PhysicsService:CollisionGroupSetCollidable("Gore", "Players", false)
+end
+
+local function applyLook(player, char)
+	local old = char:FindFirstChild("BR_RoleHighlight")
+	if old then
+		old:Destroy()
+	end
+	if player:GetAttribute("Role") ~= "Hunter" then
+		return
+	end
+	for _, child in char:GetChildren() do
+		if child:IsA("Shirt") or child:IsA("Pants") or child:IsA("ShirtGraphic") then
+			child:Destroy()
+		end
+	end
+	local bc = char:FindFirstChildOfClass("BodyColors")
+	if bc then
+		for _, prop in BODY_PROPS do
+			(bc :: any)[prop] = HUNTER_COLOR
+		end
+	end
+	for _, name in LIMBS do
+		local part = char:FindFirstChild(name)
+		if part and part:IsA("BasePart") then
+			part.Color = HUNTER_COLOR
+		end
+	end
+	local hl = Instance.new("Highlight")
+	hl.Name = "BR_RoleHighlight"
+	hl.FillColor = Color3.fromRGB(200, 0, 30)
+	hl.FillTransparency = 0.75
+	hl.OutlineColor = Color3.fromRGB(255, 40, 60)
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.Parent = char
+end
+
+local function recompute(player)
+	local char = player.Character
+	local mods = speedMods[player]
+	if not char or not mods then
+		return
+	end
+	local now = os.clock()
+	local mult = 1
+	for key, m in mods do
+		if m.expires <= now then
+			mods[key] = nil
+		else
+			mult *= m.mult
+		end
+	end
+	char:SetAttribute("SpeedMult", mult)
+end
+
+function CharacterService.SetSpeedMod(player, key, mult, duration)
+	local mods = speedMods[player]
+	if not mods then
+		return
+	end
+	mods[key] = { mult = mult, expires = duration and (os.clock() + duration) or math.huge }
+	recompute(player)
+	if duration then
+		task.delay(duration + 0.03, function()
+			recompute(player)
+		end)
+	end
+end
+
+function CharacterService.ClearSpeedMod(player, key)
+	local mods = speedMods[player]
+	if mods then
+		mods[key] = nil
+		recompute(player)
+	end
+end
+
+function CharacterService.Stun(player, seconds)
+	local char = player.Character
+	if not char then
+		return
+	end
+	stunUntil[player] = math.max(stunUntil[player] or 0, os.clock() + seconds)
+	char:SetAttribute("Stunned", true)
+	task.delay(seconds, function()
+		if player.Character == char and os.clock() >= (stunUntil[player] or 0) - 0.01 then
+			char:SetAttribute("Stunned", false)
+		end
+	end)
+end
+
+function CharacterService.SetRole(player, role)
+	player:SetAttribute("Role", role)
+	local char = player.Character
+	if char then
+		char:SetAttribute("Role", role)
+		applyLook(player, char)
+	end
+end
+
+function CharacterService.GetDef(player)
+	local id = player:GetAttribute("CharacterId")
+	return id and Characters.Data[id] or nil
+end
+
+function CharacterService.ApplyPending(player)
+	local pending = player:GetAttribute("PendingCharacterId")
+	if pending and Characters.Data[pending] then
+		player:SetAttribute("CharacterId", pending)
+		CharacterService.Changed:Fire(player)
+	end
+	player:SetAttribute("PendingCharacterId", nil)
+end
+
+local function onCharacter(player, char)
+	local humanoid = char:WaitForChild("Humanoid", 10)
+	local hrp = char:WaitForChild("HumanoidRootPart", 10)
+	if not humanoid or not hrp or not player.Parent then
+		return
+	end
+
+	-- R6 only: the movement code drives R6 joints.
+	if humanoid.RigType ~= Enum.HumanoidRigType.R6 then
+		player:Kick("Bloodrush is R6 only. In Studio: Game Settings > Avatar > Avatar Type = R6.")
+		return
+	end
+
+	local function assign(inst)
+		if inst:IsA("BasePart") then
+			inst.CollisionGroup = "Players"
+		end
+	end
+	for _, d in char:GetDescendants() do
+		assign(d)
+	end
+	char.DescendantAdded:Connect(assign)
+
+	humanoid.UseJumpPower = true
+	humanoid.JumpPower = Config.Move.JumpPower
+	humanoid.WalkSpeed = Config.Move.BaseSpeed
+	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+
+	speedMods[player] = {}
+	stunUntil[player] = 0
+	char:SetAttribute("SpeedMult", 1)
+	char:SetAttribute("Stunned", false)
+	char:SetAttribute("Untaggable", false)
+	char:SetAttribute("TagRangeMult", 1)
+	char:SetAttribute("Role", player:GetAttribute("Role") or "Lobby")
+	char:SetAttribute("CharacterId", player:GetAttribute("CharacterId"))
+	char:SetAttribute("SpawnProtectedUntil", workspace:GetServerTimeNow() + Config.Tag.SpawnProtection)
+	applyLook(player, char)
+
+	CharacterService.Spawned:Fire(player, char)
+end
+
+local function onPlayer(player)
+	player:SetAttribute("CharacterId", "Shifter")
+	player:SetAttribute("Role", "Lobby")
+	player:SetAttribute("InRound", false)
+	speedMods[player] = {}
+	player.CharacterAdded:Connect(function(char)
+		task.spawn(onCharacter, player, char)
+	end)
+	if player.Character then
+		task.spawn(onCharacter, player, player.Character)
+	end
+end
+
+local function onSelect(player, id)
+	if typeof(id) ~= "string" or not Characters.Data[id] then
+		return
+	end
+	local t = os.clock()
+	if t - (lastSelect[player] or 0) < 0.4 then
+		return
+	end
+	lastSelect[player] = t
+
+	local def = Characters.Data[id]
+	if player:GetAttribute("InRound") then
+		player:SetAttribute("PendingCharacterId", id)
+		Remotes.Notify:FireClient(player, def.Name .. " selected - applies next round")
+	else
+		player:SetAttribute("CharacterId", id)
+		player:SetAttribute("PendingCharacterId", nil)
+		if player.Character then
+			player.Character:SetAttribute("CharacterId", id)
+		end
+		CharacterService.Changed:Fire(player)
+		Remotes.Notify:FireClient(player, def.Name .. " selected")
+	end
+end
+
+function CharacterService.init()
+	setupCollisionGroups()
+	Players.PlayerAdded:Connect(onPlayer)
+	for _, p in Players:GetPlayers() do
+		task.spawn(onPlayer, p)
+	end
+	Players.PlayerRemoving:Connect(function(p)
+		CharacterService.Leaving:Fire(p)
+		speedMods[p] = nil
+		stunUntil[p] = nil
+		lastSelect[p] = nil
+	end)
+	Remotes.SelectCharacter.OnServerEvent:Connect(onSelect)
+end
+
+return CharacterService
+]]></ProtectedString>
+</Properties>
+</Item>
+<Item class="ModuleScript" referent="RBX11">
+<Properties>
+<string name="Name">MapBuilder</string>
+<ProtectedString name="Source"><![CDATA[-- Builds a small test arena if the place has no "Map" model. Replace it with your own map any time:
+-- just put a Model named "Map" in Workspace with SpawnLocations in it.
+local Lighting = game:GetService("Lighting")
+
+local MapBuilder = {}
+
+function MapBuilder.ensure()
+	if workspace:FindFirstChild("Map") then
+		return
+	end
+
+	local map = Instance.new("Model")
+	map.Name = "Map"
+	local rng = Random.new(7)
+
+	local function block(name, size, cf, color, material)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Anchored = true
+		p.Size = size
+		p.CFrame = cf
+		p.Color = color
+		p.Material = material or Enum.Material.Concrete
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		p.Parent = map
+		return p
+	end
+
+	local S, H = 260, 70
+	local greys = { Color3.fromRGB(58, 54, 56), Color3.fromRGB(46, 42, 44), Color3.fromRGB(70, 62, 64) }
+
+	block("Floor", Vector3.new(S, 2, S), CFrame.new(0, -1, 0), Color3.fromRGB(34, 30, 32), Enum.Material.Slate)
+	for _, side in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+		local alongZ = side[1] ~= 0
+		block(
+			"Wall",
+			alongZ and Vector3.new(4, H, S) or Vector3.new(S, H, 4),
+			CFrame.new(side[1] * (S / 2 + 2), H / 2, side[2] * (S / 2 + 2)),
+			Color3.fromRGB(28, 24, 26)
+		)
+		block(
+			"NeonStrip",
+			alongZ and Vector3.new(0.8, 0.8, S) or Vector3.new(S, 0.8, 0.8),
+			CFrame.new(side[1] * (S / 2 - 0.5), 8, side[2] * (S / 2 - 0.5)),
+			Color3.fromRGB(255, 20, 40),
+			Enum.Material.Neon
+		)
+	end
+
+	-- blocks to vault and climb
+	for _ = 1, 46 do
+		local w, d, h = rng:NextNumber(8, 26), rng:NextNumber(8, 26), rng:NextNumber(4, 26)
+		local x, z = rng:NextNumber(-115, 115), rng:NextNumber(-115, 115)
+		if math.sqrt(x * x + z * z) > 34 then
+			block("Block", Vector3.new(w, h, d), CFrame.new(x, h / 2, z), greys[rng:NextInteger(1, 3)])
+		end
+	end
+
+	-- tall slabs for wall-running
+	for i = 1, 8 do
+		local x, z = rng:NextNumber(-100, 100), rng:NextNumber(-100, 100)
+		if math.sqrt(x * x + z * z) > 38 then
+			local rot = (i % 2 == 0) and 0 or math.pi / 2
+			block("Slab", Vector3.new(54, 30, 3), CFrame.new(x, 15, z) * CFrame.Angles(0, rot, 0), greys[rng:NextInteger(1, 3)])
+		end
+	end
+
+	-- ramps
+	for _ = 1, 10 do
+		local x, z = rng:NextNumber(-110, 110), rng:NextNumber(-110, 110)
+		if math.sqrt(x * x + z * z) > 34 then
+			local wedge = Instance.new("WedgePart")
+			wedge.Name = "Ramp"
+			wedge.Anchored = true
+			wedge.Size = Vector3.new(14, 8, 22)
+			wedge.CFrame = CFrame.new(x, 4, z) * CFrame.Angles(0, rng:NextInteger(0, 3) * math.pi / 2, 0)
+			wedge.Color = greys[rng:NextInteger(1, 3)]
+			wedge.Material = Enum.Material.Concrete
+			wedge.Parent = map
+		end
+	end
+
+	-- spawns in a ring around the center
+	for i = 1, 8 do
+		local a = (i / 8) * math.pi * 2
+		local sp = Instance.new("SpawnLocation")
+		sp.Anchored = true
+		sp.Neutral = true
+		sp.Duration = 0
+		sp.Size = Vector3.new(6, 1, 6)
+		sp.Position = Vector3.new(math.cos(a) * 22, 0.5, math.sin(a) * 22)
+		sp.Color = Color3.fromRGB(120, 10, 20)
+		sp.Transparency = 0.6
+		sp.Parent = map
+	end
+
+	map.Parent = workspace
+
+	Lighting.ClockTime = 0
+	Lighting.Brightness = 1.2
+	Lighting.Ambient = Color3.fromRGB(40, 18, 24)
+	Lighting.OutdoorAmbient = Color3.fromRGB(30, 14, 20)
+	Lighting.FogColor = Color3.fromRGB(30, 8, 12)
+	Lighting.FogEnd = 450
+	local atmosphere = Instance.new("Atmosphere")
+	atmosphere.Density = 0.35
+	atmosphere.Color = Color3.fromRGB(80, 20, 30)
+	atmosphere.Parent = Lighting
+end
+
+return MapBuilder
+]]></ProtectedString>
+</Properties>
+</Item>
+<Item class="ModuleScript" referent="RBX12">
+<Properties>
+<string name="Name">RoundService</string>
+<ProtectedString name="Source"><![CDATA[-- Round flow (Waiting -> Intermission -> Round -> Ended), hunter assignment, server-authoritative tagging, stats.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local RS = game:GetService("ReplicatedStorage")
+
+local Shared = RS:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
+local CharacterService = require(script.Parent:WaitForChild("CharacterService"))
+
+local RoundService = {}
+
+local participants = {} -- [Player] = true for the current round
+local hunterReadyAt = {} -- [Player] = server time
+local roundResult = nil
+local bannerCount = 0
+local rng = Random.new()
+
+local function setState(state, duration)
+	workspace:SetAttribute("RoundState", state)
+	workspace:SetAttribute("RoundEndsAt", duration and (workspace:GetServerTimeNow() + duration) or 0)
+end
+
+local function banner(text)
+	bannerCount += 1
+	workspace:SetAttribute("Banner", bannerCount .. "|" .. text)
+end
+
+local function setupStats(player)
+	if player:FindFirstChild("leaderstats") then
+		return
+	end
+	local ls = Instance.new("Folder")
+	ls.Name = "leaderstats"
+	for _, name in { "Cash", "Tags", "Wins" } do
+		local v = Instance.new("IntValue")
+		v.Name = name
+		v.Parent = ls
+	end
+	ls.Parent = player
+end
+
+local function addStat(player, name, amount)
+	local ls = player:FindFirstChild("leaderstats")
+	local v = ls and ls:FindFirstChild(name)
+	if v then
+		v.Value += amount
+	end
+end
+
+local function getParts(player)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if char and hum and hrp and hum.Health > 0 then
+		return char, hum, hrp
+	end
+	return nil
+end
+
+local function countRole(role)
+	local n = 0
+	for p in participants do
+		if p.Parent and p:GetAttribute("Role") == role then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function tag(hunter, victim, hHrp, vHrp)
+	hunterReadyAt[hunter] = workspace:GetServerTimeNow() + Config.Tag.HunterCooldown
+	CharacterService.SetRole(victim, "Hunter")
+	CharacterService.Stun(victim, Config.Tag.InfectedStun)
+
+	local delta = vHrp.Position - hHrp.Position
+	local dir = delta.Magnitude > 0.01 and delta.Unit or Vector3.new(0, 0, -1)
+	local speed = hHrp.AssemblyLinearVelocity.Magnitude
+	Remotes.Effect:FireAllClients("Tag", {
+		pos = vHrp.Position,
+		dir = dir,
+		power = math.clamp(0.8 + speed / 40, 0.8, 2.2),
+		victim = victim.UserId,
+	})
+	Remotes.Impulse:FireClient(victim, dir * 38 + Vector3.new(0, 20, 0))
+	Remotes.Notify:FireClient(victim, "You were infected! Spread it.")
+	addStat(hunter, "Tags", 1)
+	addStat(hunter, "Cash", Config.Rewards.TagCash)
+end
+
+local function tagStep()
+	local now = workspace:GetServerTimeNow()
+	for hunter in participants do
+		if hunter.Parent and hunter:GetAttribute("Role") == "Hunter" and now >= (hunterReadyAt[hunter] or 0) then
+			local hChar, _, hHrp = getParts(hunter)
+			if hChar and hHrp and not hChar:GetAttribute("Stunned") then
+				local range = Config.Tag.Range * (hChar:GetAttribute("TagRangeMult") or 1)
+				for victim in participants do
+					if victim ~= hunter and victim.Parent and victim:GetAttribute("Role") == "Survivor" then
+						local vChar, _, vHrp = getParts(victim)
+						if
+							vChar
+							and vHrp
+							and not vChar:GetAttribute("Untaggable")
+							and now >= (vChar:GetAttribute("SpawnProtectedUntil") or 0)
+							and (vHrp.Position - hHrp.Position).Magnitude <= range
+						then
+							tag(hunter, victim, hHrp, vHrp)
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+local function resetPlayers()
+	participants = {}
+	hunterReadyAt = {}
+	for _, p in Players:GetPlayers() do
+		p:SetAttribute("Role", "Lobby")
+		p:SetAttribute("InRound", false)
+		CharacterService.ApplyPending(p)
+	end
+	for _, p in Players:GetPlayers() do
+		if p.Parent then
+			pcall(function()
+				p:LoadCharacter()
+			end)
+		end
+	end
+end
+
+local function runRound()
+	local list = Players:GetPlayers()
+	if #list < Config.Round.MinPlayers then
+		return
+	end
+
+	participants = {}
+	hunterReadyAt = {}
+	roundResult = nil
+	for _, p in list do
+		CharacterService.ApplyPending(p)
+		p:SetAttribute("Role", "Survivor")
+		p:SetAttribute("InRound", true)
+		participants[p] = true
+	end
+	for _, p in list do
+		if p.Parent then
+			pcall(function()
+				p:LoadCharacter()
+			end)
+		end
+	end
+
+	-- shuffle and pick hunters
+	for i = #list, 2, -1 do
+		local j = rng:NextInteger(1, i)
+		list[i], list[j] = list[j], list[i]
+	end
+	local hunterCount = math.max(1, math.floor(#list / Config.Round.PlayersPerHunter))
+	for i, p in list do
+		if p.Parent then
+			if i <= hunterCount then
+				CharacterService.SetRole(p, "Hunter")
+				CharacterService.Stun(p, Config.Round.HunterFreeze)
+				Remotes.Notify:FireClient(p, "You are a HUNTER. Infect everyone!")
+			else
+				Remotes.Notify:FireClient(p, "SURVIVE. Don't get tagged!")
+			end
+		end
+	end
+
+	setState("Round", Config.Round.Duration)
+	banner("HUNTERS RELEASED IN " .. Config.Round.HunterFreeze)
+	task.delay(Config.Round.HunterFreeze, function()
+		if workspace:GetAttribute("RoundState") == "Round" then
+			banner("RUN!")
+		end
+	end)
+
+	local endsAt = workspace:GetAttribute("RoundEndsAt")
+	while not roundResult do
+		task.wait(0.25)
+		local total = 0
+		for p in participants do
+			if p.Parent then
+				total += 1
+			else
+				participants[p] = nil
+			end
+		end
+		if total < 2 then
+			roundResult = "Cancelled"
+		elseif countRole("Survivor") == 0 then
+			roundResult = "Hunters"
+		elseif countRole("Hunter") == 0 then
+			local pool = {}
+			for p in participants do
+				if p:GetAttribute("Role") == "Survivor" then
+					table.insert(pool, p)
+				end
+			end
+			local pick = pool[rng:NextInteger(1, #pool)]
+			CharacterService.SetRole(pick, "Hunter")
+			CharacterService.Stun(pick, 3)
+			Remotes.Notify:FireClient(pick, "The hunter left - you are the HUNTER now!")
+		elseif workspace:GetServerTimeNow() >= endsAt then
+			roundResult = "Survivors"
+		end
+	end
+
+	setState("Ended", Config.Round.EndScreenTime)
+	if roundResult == "Survivors" then
+		banner("SURVIVORS WIN")
+		for p in participants do
+			if p.Parent and p:GetAttribute("Role") == "Survivor" then
+				addStat(p, "Wins", 1)
+				addStat(p, "Cash", Config.Rewards.WinCash)
+			end
+		end
+	elseif roundResult == "Hunters" then
+		banner("EVERYONE IS INFECTED")
+		for p in participants do
+			if p.Parent then
+				addStat(p, "Cash", Config.Rewards.HunterWinCash)
+			end
+		end
+	else
+		banner("ROUND CANCELLED")
+	end
+	task.wait(Config.Round.EndScreenTime)
+	resetPlayers()
+end
+
+local function mainLoop()
+	while true do
+		setState("Waiting")
+		banner("WAITING FOR PLAYERS")
+		while #Players:GetPlayers() < Config.Round.MinPlayers do
+			task.wait(1)
+		end
+
+		setState("Intermission", Config.Round.Intermission)
+		banner("PICK YOUR CHARACTER")
+		local t0 = os.clock()
+		local aborted = false
+		while os.clock() - t0 < Config.Round.Intermission do
+			if #Players:GetPlayers() < Config.Round.MinPlayers then
+				aborted = true
+				break
+			end
+			task.wait(0.25)
+		end
+		if not aborted then
+			runRound()
+		end
+	end
+end
+
+function RoundService.start()
+	Players.PlayerAdded:Connect(setupStats)
+	for _, p in Players:GetPlayers() do
+		setupStats(p)
+	end
+	Players.PlayerRemoving:Connect(function(p)
+		participants[p] = nil
+		hunterReadyAt[p] = nil
+	end)
+
+	local accum = 0
+	RunService.Heartbeat:Connect(function(dt)
+		if workspace:GetAttribute("RoundState") ~= "Round" then
+			return
+		end
+		accum += dt
+		if accum < 1 / Config.Tag.CheckRate then
+			return
+		end
+		accum = 0
+		tagStep()
+	end)
+
+	task.spawn(mainLoop)
+end
+
+return RoundService
+]]></ProtectedString>
+</Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Folder" referent="RBX13">
+<Properties>
+<string name="Name">StarterPlayer</string>
+</Properties>
+<Item class="Folder" referent="RBX14">
+<Properties>
+<string name="Name">StarterPlayerScripts</string>
+</Properties>
+<Item class="Folder" referent="RBX15">
+<Properties>
+<string name="Name">Client</string>
+</Properties>
+<Item class="ModuleScript" referent="RBX16">
+<Properties>
+<string name="Name">Effects</string>
+<ProtectedString name="Source"><![CDATA[-- Camera feel (FOV from momentum, roll, shake) and server-triggered VFX.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+
+local Gore = require(script.Parent:WaitForChild("Gore"))
+
+local Effects = {}
+local player = Players.LocalPlayer
+local rng = Random.new()
+
+local momentum = 0
+local fovKick = 0
+local rollTarget, roll = 0, 0
+local shakePower, shakeUntil, shakeDuration = 0, 0, 1
+
+function Effects.SetMomentum(m)
+	momentum = m
+end
+
+function Effects.SetRoll(deg)
+	rollTarget = math.rad(deg)
+end
+
+function Effects.FovKick(amount)
+	fovKick = math.max(fovKick, amount)
+end
+
+local function currentShake()
+	local left = shakeUntil - os.clock()
+	if left <= 0 then
+		return 0
+	end
+	return shakePower * (left / shakeDuration)
+end
+
+function Effects.Shake(power, duration)
+	if power >= currentShake() then
+		shakePower, shakeDuration = power, duration
+		shakeUntil = os.clock() + duration
+	end
+end
+
+RunService:BindToRenderStep("BR_CameraFX", Enum.RenderPriority.Camera.Value + 1, function(dt)
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return
+	end
+	local alpha = 1 - math.exp(-8 * dt)
+	roll += (rollTarget - roll) * alpha
+	fovKick *= math.exp(-7 * dt)
+	local targetFov = 70 + 20 * momentum + fovKick
+	camera.FieldOfView += (targetFov - camera.FieldOfView) * alpha
+
+	local s = currentShake()
+	local offset = CFrame.new()
+	if s > 0.01 then
+		offset = CFrame.new(rng:NextNumber(-1, 1) * s * 0.25, rng:NextNumber(-1, 1) * s * 0.25, 0)
+			* CFrame.Angles(0, 0, rng:NextNumber(-1, 1) * s * 0.02)
+	end
+	camera.CFrame = camera.CFrame * CFrame.Angles(0, 0, roll) * offset
+end)
+
+local function getFolder()
+	local f = workspace:FindFirstChild("ClientGore")
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = "ClientGore"
+		f.Parent = workspace
+	end
+	return f
+end
+
+local function smoke(pos, color)
+	local anchor = Instance.new("Part")
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.one
+	anchor.Position = pos
+	anchor.Parent = getFolder()
+
+	local em = Instance.new("ParticleEmitter")
+	em.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	em.Color = ColorSequence.new(color or Color3.fromRGB(60, 30, 70))
+	em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 3), NumberSequenceKeypoint.new(1, 8) })
+	em.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+	em.Lifetime = NumberRange.new(0.6, 1.2)
+	em.Speed = NumberRange.new(6, 16)
+	em.SpreadAngle = Vector2.new(180, 180)
+	em.Rate = 0
+	em.Parent = anchor
+	em:Emit(26)
+	Debris:AddItem(anchor, 2)
+end
+
+local function shockwave(data)
+	local ring = Instance.new("Part")
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.Material = Enum.Material.Neon
+	ring.Color = data.color or Color3.fromRGB(255, 140, 40)
+	ring.Transparency = 0.2
+	ring.Size = Vector3.new(0.5, 2, 2)
+	ring.CFrame = CFrame.new(data.pos) * CFrame.Angles(0, 0, math.pi / 2)
+	ring.Parent = getFolder()
+	local d = (data.radius or 20) * 2
+	TweenService:Create(ring, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(0.5, d, d),
+		Transparency = 1,
+	}):Play()
+	Debris:AddItem(ring, 0.7)
+
+	local cam = workspace.CurrentCamera
+	local dist = cam and (cam.CFrame.Position - data.pos).Magnitude or 999
+	if dist < 90 then
+		Effects.Shake(2.5 * (1 - dist / 90) + 0.4, 0.4)
+	end
+	smoke(data.pos + Vector3.new(0, 1, 0), Color3.fromRGB(110, 90, 80))
+end
+
+local function aura(data)
+	local target = Players:GetPlayerByUserId(data.userId)
+	local hrp = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return
+	end
+	local ball = Instance.new("Part")
+	ball.Shape = Enum.PartType.Ball
+	ball.Size = Vector3.one * (data.radius or 16) * 2
+	ball.Material = Enum.Material.ForceField
+	ball.Color = data.color or Color3.fromRGB(255, 50, 90)
+	ball.Transparency = 0.7
+	ball.CanCollide = false
+	ball.CanQuery = false
+	ball.CanTouch = false
+	ball.Massless = true
+	ball.CFrame = hrp.CFrame
+	ball.Parent = getFolder()
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = ball
+	weld.Part1 = hrp
+	weld.Parent = ball
+	Debris:AddItem(ball, data.duration or 4)
+end
+
+function Effects.handle(kind, data)
+	if kind == "Tag" then
+		Gore.Burst(data.pos, data.dir, data.power)
+		local cam = workspace.CurrentCamera
+		local dist = cam and (cam.CFrame.Position - data.pos).Magnitude or 999
+		if dist < 80 then
+			Effects.Shake(2.2 * (1 - dist / 80) + 0.3, 0.35)
+		end
+		if data.victim == player.UserId then
+			Effects.Shake(3, 0.5)
+			Effects.FovKick(18)
+		end
+	elseif kind == "Shockwave" then
+		shockwave(data)
+	elseif kind == "Smoke" then
+		smoke(data.pos, data.color)
+	elseif kind == "Aura" then
+		aura(data)
+	end
+end
+
+return Effects
+]]></ProtectedString>
+</Properties>
+</Item>
+<Item class="ModuleScript" referent="RBX17">
+<Properties>
+<string name="Name">Gore</string>
+<ProtectedString name="Source"><![CDATA[-- Client-side gore: blood burst, gibs, floor splatters. Everything is local to this client and cleaned up per round.
+local Debris = game:GetService("Debris")
+local Players = game:GetService("Players")
+
+local Gore = {}
+
+local BLOOD = Color3.fromRGB(140, 8, 14)
+local DARK = Color3.fromRGB(70, 4, 8)
+local MAX_SPLATTERS = 260
+
+local rng = Random.new()
+local folder
+local splatters = {}
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function getFolder()
+	if folder and folder.Parent then
+		return folder
+	end
+	folder = workspace:FindFirstChild("ClientGore")
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "ClientGore"
+		folder.Parent = workspace
+	end
+	return folder
+end
+
+local function splat(origin, size)
+	local exclude = { getFolder() }
+	for _, p in Players:GetPlayers() do
+		if p.Character then
+			table.insert(exclude, p.Character)
+		end
+	end
+	rayParams.FilterDescendantsInstances = exclude
+
+	local r = workspace:Raycast(origin, Vector3.new(0, -14, 0), rayParams)
+	if not r then
+		return
+	end
+	local part = Instance.new("Part")
+	part.Shape = Enum.PartType.Cylinder
+	part.Size = Vector3.new(0.05, size, size)
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Material = Enum.Material.SmoothPlastic
+	part.Color = rng:NextNumber() < 0.55 and BLOOD or DARK
+
+	local n = r.Normal
+	local p = r.Position + n * 0.04
+	if math.abs(n.Y) > 0.99 then
+		part.CFrame = CFrame.new(p) * CFrame.Angles(0, rng:NextNumber(0, 6.28), math.pi / 2)
+	else
+		-- cylinder axis is its X; point X along the surface normal
+		part.CFrame = CFrame.lookAt(p, p + n) * CFrame.Angles(0, math.rad(90), 0)
+	end
+	part.Parent = getFolder()
+
+	table.insert(splatters, part)
+	if #splatters > MAX_SPLATTERS then
+		local old = table.remove(splatters, 1)
+		if old then
+			old:Destroy()
+		end
+	end
+end
+
+function Gore.Burst(pos, dir, power)
+	power = math.clamp(power or 1, 0.5, 2.5)
+	dir = dir or Vector3.zero
+	local root = getFolder()
+
+	-- mist
+	local anchor = Instance.new("Part")
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.one
+	anchor.Position = pos
+	anchor.Parent = root
+
+	local em = Instance.new("ParticleEmitter")
+	em.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	em.Color = ColorSequence.new(BLOOD)
+	em.LightEmission = 0.1
+	em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.4), NumberSequenceKeypoint.new(1, 0.2) })
+	em.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.7, 0.2),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	em.Lifetime = NumberRange.new(0.5, 1.1)
+	em.Speed = NumberRange.new(18, 48)
+	em.SpreadAngle = Vector2.new(180, 180)
+	em.Acceleration = Vector3.new(0, -70, 0)
+	em.Drag = 1.5
+	em.Rotation = NumberRange.new(0, 360)
+	em.Rate = 0
+	em.Parent = anchor
+	em:Emit(math.floor(40 * power))
+	Debris:AddItem(anchor, 2)
+
+	-- gibs
+	for _ = 1, math.floor(10 * power) do
+		local g = Instance.new("Part")
+		g.Size = Vector3.new(rng:NextNumber(0.3, 0.9), rng:NextNumber(0.3, 0.9), rng:NextNumber(0.3, 1.1))
+		g.Color = rng:NextNumber() < 0.7 and BLOOD or Color3.fromRGB(60, 20, 24)
+		g.Material = Enum.Material.SmoothPlastic
+		g.CanTouch = false
+		pcall(function()
+			g.CollisionGroup = "Gore"
+		end)
+		g.CFrame = CFrame.new(pos + Vector3.new(rng:NextNumber(-1, 1), rng:NextNumber(-1, 2), rng:NextNumber(-1, 1)))
+			* CFrame.Angles(rng:NextNumber(0, 6), rng:NextNumber(0, 6), rng:NextNumber(0, 6))
+		g.Parent = root
+		g.AssemblyLinearVelocity = dir * 20
+			+ Vector3.new(rng:NextNumber(-28, 28), rng:NextNumber(15, 45), rng:NextNumber(-28, 28))
+		g.AssemblyAngularVelocity = Vector3.new(rng:NextNumber(-12, 12), rng:NextNumber(-12, 12), rng:NextNumber(-12, 12))
+		Debris:AddItem(g, 5)
+	end
+
+	-- floor splatters
+	for _ = 1, math.floor(6 * power) do
+		splat(pos + Vector3.new(rng:NextNumber(-7, 7), 2, rng:NextNumber(-7, 7)), rng:NextNumber(1.5, 5.5))
+	end
+end
+
+function Gore.Clear()
+	splatters = {}
+	local f = workspace:FindFirstChild("ClientGore")
+	if f then
+		f:ClearAllChildren()
+	end
+end
+
+return Gore
+]]></ProtectedString>
+</Properties>
+</Item>
+<Item class="ModuleScript" referent="RBX18">
+<Properties>
+<string name="Name">Movement</string>
+<ProtectedString name="Source"><![CDATA[-- Client movement controller (R6): auto-sprint + momentum, bunny-hop, slide, landing roll,
+-- wall-run, wall-kick, ledge vault, air dash. Speed/stun modifiers come from server-set character attributes.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local RS = game:GetService("ReplicatedStorage")
+
+local Config = require(RS:WaitForChild("Shared"):WaitForChild("Config"))
+local Effects = require(script.Parent:WaitForChild("Effects"))
+local M = Config.Move
+
+local Movement = {}
+local player = Players.LocalPlayer
+
+local char, humanoid, hrp, rootJoint, rootC0, lv
+
+local state = "Normal" -- Normal | Slide | Roll | WallRun | Vault | Dash
+local stateEnds = 0
+local momentum = 0
+local grounded, prevVy = true, 0
+local airStart, lastLand = 0, -10
+local slideBuffer = -10
+local landPenaltyUntil = 0
+local slideCooldownUntil, dashCooldownUntil, wallCooldownUntil, kickCooldownUntil, vaultCooldownUntil = 0, 0, 0, 0, 0
+local lastVaultCheck = 0
+local dashCharges = 1
+local lastWallPart = nil
+
+local slideDir, slideSpeed, slideStart = Vector3.zero, 0, 0
+local dashDir, dashSpeed = Vector3.zero, 0
+local wallNormal, wallDir, wallSpeed, wallStart, wallPart, wallSide = Vector3.zero, Vector3.zero, 0, 0, nil, 1
+local vaultMid, vaultTarget, vaultFrom, vaultDir, vaultSpeed, vaultStart = Vector3.zero, Vector3.zero, Vector3.zero, Vector3.zero, 0, 0
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+pcall(function()
+	rayParams.CollisionGroup = "Players" -- ignore other players and gore, hit the map
+end)
+
+local FULL = Vector3.new(1e5, 1e5, 1e5)
+
+local function flat(v)
+	return Vector3.new(v.X, 0, v.Z)
+end
+
+local function now()
+	return os.clock()
+end
+
+local function ray(origin, dir)
+	return workspace:Raycast(origin, dir, rayParams)
+end
+
+local function canAct()
+	return humanoid ~= nil and char ~= nil and humanoid.Health > 0 and char:GetAttribute("Stunned") ~= true
+end
+
+local function setOverride(vel, axes)
+	if not lv then
+		return
+	end
+	if vel then
+		lv.VectorVelocity = vel
+		lv.MaxAxesForce = axes or FULL
+		lv.Enabled = true
+	else
+		lv.Enabled = false
+		lv.MaxAxesForce = Vector3.zero
+	end
+end
+
+local function setTilt(angle, drop)
+	if rootJoint then
+		rootJoint.C0 = CFrame.new(0, -drop, 0) * rootC0 * CFrame.Angles(angle, 0, 0)
+	end
+end
+
+local function clearTilt()
+	if rootJoint then
+		rootJoint.C0 = rootC0
+	end
+end
+
+local function enterState(s, duration)
+	state = s
+	stateEnds = now() + (duration or 0)
+end
+
+local function exitState()
+	clearTilt()
+	setOverride(nil)
+	if humanoid then
+		humanoid.AutoRotate = true
+	end
+	Effects.SetRoll(0)
+	state = "Normal"
+end
+
+------------------------------------------------------------------ slide / roll
+
+local function startSlide()
+	local t = now()
+	if state ~= "Normal" or t < slideCooldownUntil or not grounded or not canAct() then
+		return
+	end
+	local v = flat(hrp.AssemblyLinearVelocity)
+	if v.Magnitude < M.SlideMinSpeed then
+		local md = flat(humanoid.MoveDirection)
+		if md.Magnitude < 0.1 then
+			return
+		end
+		v = md.Unit * M.SlideMinSpeed
+	end
+	slideDir = v.Unit
+	slideSpeed = math.min(M.SlideMax, math.max(v.Magnitude, M.BaseSpeed) * M.SlideBoost)
+	slideStart = t
+	enterState("Slide", M.SlideMaxTime)
+	humanoid.AutoRotate = false
+	momentum = math.min(1, momentum + 0.12)
+end
+
+local function startRoll()
+	local v = flat(hrp.AssemblyLinearVelocity)
+	slideDir = v.Magnitude > 2 and v.Unit or flat(hrp.CFrame.LookVector).Unit
+	slideSpeed = math.max(v.Magnitude, M.BaseSpeed) * 1.05
+	slideStart = now()
+	enterState("Roll", M.RollTime)
+	humanoid.AutoRotate = false
+	momentum = math.min(1, momentum + 0.1)
+	Effects.Shake(0.5, 0.2)
+end
+
+local function endSlideLike(t, keepVelocity)
+	local wasRoll = state == "Roll"
+	clearTilt()
+	setOverride(nil)
+	humanoid.AutoRotate = true
+	state = "Normal"
+	if keepVelocity then
+		local vy = hrp.AssemblyLinearVelocity.Y
+		hrp.AssemblyLinearVelocity = Vector3.new(slideDir.X * slideSpeed, vy, slideDir.Z * slideSpeed)
+	end
+	if not wasRoll then
+		slideCooldownUntil = t + M.SlideCooldown
+	end
+end
+
+local function tickSlide(dt, t)
+	local el = t - slideStart
+	if state == "Roll" then
+		local k = el / M.RollTime
+		if k >= 1 then
+			momentum = math.min(1, momentum + 0.05)
+			endSlideLike(t, true)
+			return
+		end
+		setOverride(slideDir * slideSpeed, Vector3.new(1e5, 0, 1e5))
+		hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + slideDir)
+		setTilt(math.pi * 2 * k, 1.2 * math.sin(math.pi * k))
+		return
+	end
+
+	slideSpeed -= M.SlideFriction * dt
+	local md = flat(humanoid.MoveDirection)
+	if md.Magnitude > 0.1 then
+		local nd = slideDir + md.Unit * dt * M.SlideSteer
+		if nd.Magnitude > 0.01 then
+			slideDir = nd.Unit
+		end
+	end
+	setOverride(slideDir * slideSpeed, Vector3.new(1e5, 0, 1e5))
+	hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + slideDir)
+	local k = math.min(1, el / 0.12)
+	setTilt(math.rad(M.SlideTiltDeg) * k, M.SlideDrop * k)
+
+	if slideSpeed < M.SlideEndSpeed or el > M.SlideMaxTime or not grounded then
+		if el > 0.6 then
+			momentum = math.min(1, momentum + 0.08)
+		end
+		endSlideLike(t, true)
+	end
+end
+
+local function slideJump(t)
+	local dir, speed = slideDir, slideSpeed
+	endSlideLike(t, false)
+	hrp.AssemblyLinearVelocity = dir * speed * 1.1 + Vector3.new(0, M.JumpPower * 0.9, 0)
+	momentum = math.min(1, momentum + 0.15)
+	Effects.FovKick(8)
+end
+
+------------------------------------------------------------------ wall-run / kick
+
+local function endWallRun(t, keepVelocity)
+	setOverride(nil)
+	humanoid.AutoRotate = true
+	Effects.SetRoll(0)
+	state = "Normal"
+	if keepVelocity then
+		hrp.AssemblyLinearVelocity = wallDir * wallSpeed
+	end
+	wallCooldownUntil = t + 0.3
+	lastWallPart = wallPart
+end
+
+local function startWallRun(hit, n, tangent, speed, side, t)
+	state = "WallRun"
+	wallNormal, wallDir, wallSpeed = n, tangent, speed
+	wallPart, wallSide, wallStart = hit.Instance, side, t
+	humanoid.AutoRotate = false
+	dashCharges = 1
+	Effects.SetRoll(side * 8)
+end
+
+local function tryWallRun(t, vel, horiz)
+	if state ~= "Normal" or t < wallCooldownUntil or t - airStart < 0.12 then
+		return
+	end
+	if horiz < M.WallRunMinSpeed or humanoid.MoveDirection.Magnitude < 0.1 then
+		return
+	end
+	local right = flat(hrp.CFrame.RightVector).Unit
+	local side = 1
+	local hit = ray(hrp.Position, right * M.WallRayDist)
+	if not (hit and math.abs(hit.Normal.Y) < 0.3) then
+		hit = ray(hrp.Position, -right * M.WallRayDist)
+		side = -1
+	end
+	if not hit or math.abs(hit.Normal.Y) > 0.3 or hit.Instance == lastWallPart then
+		return
+	end
+	local n = flat(hit.Normal).Unit
+	local v = flat(vel)
+	local tangent = v - n * v:Dot(n)
+	if tangent.Magnitude < M.WallRunMinSpeed * 0.7 or v:Dot(n) > 6 then
+		return
+	end
+	startWallRun(hit, n, tangent.Unit, math.max(tangent.Magnitude, M.WallRunMinSpeed), side, t)
+end
+
+local function tickWallRun(dt, t)
+	local el = t - wallStart
+	local hit = ray(hrp.Position, -wallNormal * (M.WallRayDist + 0.8))
+	if not hit or math.abs(hit.Normal.Y) > 0.3 or humanoid.MoveDirection.Magnitude < 0.1 or grounded or el > M.WallRunTime then
+		endWallRun(t, true)
+		return
+	end
+	wallNormal = flat(hit.Normal).Unit
+	wallPart = hit.Instance
+	local dir = wallDir - wallNormal * wallDir:Dot(wallNormal)
+	if dir.Magnitude < 0.01 then
+		endWallRun(t, true)
+		return
+	end
+	wallDir = dir.Unit
+	wallSpeed = math.min(M.WallRunMax, wallSpeed + M.WallRunAccel * dt)
+	local vy = -M.WallRunSink * (el / M.WallRunTime)
+	setOverride(wallDir * wallSpeed - wallNormal * 3 + Vector3.new(0, vy, 0), FULL)
+	hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + wallDir)
+	momentum = math.min(1, momentum + 0.12 * dt)
+end
+
+local function kickFromWall(normal, t)
+	if state == "WallRun" then
+		endWallRun(t, false)
+	end
+	local md = flat(humanoid.MoveDirection)
+	local fwd = md.Magnitude > 0.1 and md.Unit or flat(hrp.CFrame.LookVector).Unit
+	local horizSpeed = math.max(flat(hrp.AssemblyLinearVelocity).Magnitude * 0.8, M.KickForward)
+	local away = normal * M.KickAway
+	hrp.AssemblyLinearVelocity = away + fwd * horizSpeed + Vector3.new(0, M.KickUp, 0)
+	local face = away + fwd * horizSpeed
+	hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flat(face))
+	momentum = math.min(1, momentum + 0.18)
+	kickCooldownUntil = t + 0.3
+	wallCooldownUntil = t + 0.5
+	dashCharges = 1
+	Effects.Shake(0.4, 0.15)
+	Effects.FovKick(10)
+end
+
+------------------------------------------------------------------ vault
+
+local function startVault(target, fwd, speed, t)
+	vaultFrom = hrp.Position
+	vaultMid = Vector3.new(vaultFrom.X, target.Y, vaultFrom.Z)
+	vaultTarget = target
+	vaultDir = fwd
+	vaultSpeed = math.max(speed, M.BaseSpeed)
+	vaultStart = t
+	enterState("Vault", M.VaultTime)
+	humanoid.AutoRotate = false
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	setOverride(Vector3.zero, FULL)
+	Effects.Shake(0.25, 0.12)
+end
+
+local function tryVault(t, horiz)
+	if t < vaultCooldownUntil or horiz < M.VaultMinSpeed then
+		return
+	end
+	local md = flat(humanoid.MoveDirection)
+	if md.Magnitude < 0.3 then
+		return
+	end
+	local fwd = md.Unit
+	local pos = hrp.Position
+	local feetY = pos.Y - 3
+	local front = ray(Vector3.new(pos.X, feetY + 1.2, pos.Z), fwd * M.VaultReach)
+	if not front or math.abs(front.Normal.Y) > 0.3 then
+		return
+	end
+	local probe = front.Position - front.Normal * 0.6
+	local top = ray(Vector3.new(probe.X, feetY + M.VaultMax + 1.2, probe.Z), Vector3.new(0, -(M.VaultMax + 4), 0))
+	if not top or top.Normal.Y < 0.7 then
+		return
+	end
+	local h = top.Position.Y - feetY
+	if h < M.VaultMin or h > M.VaultMax then
+		return
+	end
+	if ray(Vector3.new(probe.X, top.Position.Y + 0.1, probe.Z), Vector3.new(0, 4.5, 0)) then
+		return
+	end
+	startVault(Vector3.new(probe.X, top.Position.Y + 3.1, probe.Z) + fwd * 0.8, fwd, horiz, t)
+end
+
+local function tickVault(t)
+	local k = (t - vaultStart) / M.VaultTime
+	if k >= 1 then
+		setOverride(nil)
+		humanoid.AutoRotate = true
+		state = "Normal"
+		vaultCooldownUntil = t + 0.4
+		hrp.CFrame = CFrame.lookAt(vaultTarget, vaultTarget + vaultDir)
+		hrp.AssemblyLinearVelocity = vaultDir * vaultSpeed * 0.95
+		momentum = math.min(1, momentum + 0.05)
+		return
+	end
+	local pos
+	if k < 0.55 then
+		pos = vaultFrom:Lerp(vaultMid, k / 0.55)
+	else
+		pos = vaultMid:Lerp(vaultTarget, (k - 0.55) / 0.45)
+	end
+	hrp.CFrame = CFrame.lookAt(pos, pos + vaultDir)
+end
+
+------------------------------------------------------------------ dash
+
+local function startDash()
+	local t = now()
+	if state ~= "Normal" or t < dashCooldownUntil or not canAct() then
+		return
+	end
+	if not grounded then
+		if dashCharges <= 0 then
+			return
+		end
+		dashCharges -= 1
+	end
+	local md = flat(humanoid.MoveDirection)
+	dashDir = md.Magnitude > 0.1 and md.Unit or flat(workspace.CurrentCamera.CFrame.LookVector).Unit
+	dashSpeed = math.max(flat(hrp.AssemblyLinearVelocity).Magnitude * 1.1, M.DashSpeed)
+	enterState("Dash", M.DashTime)
+	dashCooldownUntil = t + M.DashCooldown
+	humanoid.AutoRotate = false
+	momentum = math.min(1, momentum + M.DashMomentum)
+	Effects.Shake(0.4, 0.15)
+	Effects.FovKick(16)
+end
+
+local function tickDash(t)
+	setOverride(dashDir * dashSpeed, Vector3.new(1e5, grounded and 0 or 1e5, 1e5))
+	hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + dashDir)
+	if t >= stateEnds then
+		setOverride(nil)
+		humanoid.AutoRotate = true
+		state = "Normal"
+		local vy = hrp.AssemblyLinearVelocity.Y
+		hrp.AssemblyLinearVelocity = Vector3.new(dashDir.X * dashSpeed * 0.7, vy, dashDir.Z * dashSpeed * 0.7)
+	end
+end
+
+------------------------------------------------------------------ landing / jumping
+
+local function onLand(fallSpeed)
+	local t = now()
+	lastLand = t
+	dashCharges = 1
+	lastWallPart = nil
+	if state ~= "Normal" then
+		return
+	end
+	if fallSpeed > M.HardLandSpeed then
+		if t - slideBuffer <= M.RollBuffer then
+			startRoll()
+		else
+			landPenaltyUntil = t + 0.45
+			momentum = math.max(0, momentum - 0.25)
+			Effects.Shake(1, 0.25)
+		end
+	elseif t - slideBuffer <= M.RollBuffer and fallSpeed > 25 then
+		startRoll()
+	end
+end
+
+local hopChain = 0
+local function onJumped()
+	local t = now()
+	if t - lastLand <= M.HopWindow then
+		hopChain += 1
+		momentum = math.min(1, momentum + M.HopGain + 0.015 * math.min(hopChain, 6))
+	else
+		hopChain = 0
+	end
+end
+
+local function onJumpRequest()
+	if not canAct() or not hrp then
+		return
+	end
+	local t = now()
+	if state == "WallRun" then
+		kickFromWall(wallNormal, t)
+	elseif state == "Slide" then
+		slideJump(t)
+	elseif state == "Normal" and not grounded and t - airStart > 0.12 and t > kickCooldownUntil then
+		local look = flat(hrp.CFrame.LookVector).Unit
+		local right = flat(hrp.CFrame.RightVector).Unit
+		for _, d in { look, -look, right, -right } do
+			local hit = ray(hrp.Position, d * M.KickRayDist)
+			if hit and math.abs(hit.Normal.Y) < 0.3 then
+				kickFromWall(flat(hit.Normal).Unit, t)
+				return
+			end
+		end
+	end
+end
+
+------------------------------------------------------------------ per-frame
+
+local function updateMomentum(dt, horiz)
+	local moving = humanoid.MoveDirection.Magnitude > 0.1
+	if grounded then
+		if moving and horiz > 6 then
+			momentum += M.GroundGain * dt
+		elseif moving then
+			momentum -= M.CrashDecay * dt -- pushing against something
+		else
+			momentum -= M.IdleDecay * dt
+		end
+	else
+		momentum -= (moving and M.AirDecay or M.IdleDecay * 0.4) * dt
+	end
+	momentum = math.clamp(momentum, 0, 1)
+end
+
+local function applySpeed(t, stunned)
+	if stunned then
+		humanoid.WalkSpeed = 0
+		humanoid.JumpPower = 0
+		return
+	end
+	local target = M.BaseSpeed + (M.MaxSpeed - M.BaseSpeed) * momentum
+	target *= char:GetAttribute("SpeedMult") or 1
+	if t < landPenaltyUntil then
+		target *= 0.55
+	end
+	humanoid.WalkSpeed = target
+	humanoid.JumpPower = M.JumpPower
+end
+
+local function step(dt)
+	if not (char and char.Parent and humanoid and hrp) or humanoid.Health <= 0 then
+		return
+	end
+	local t = now()
+	local vel = hrp.AssemblyLinearVelocity
+	local horiz = flat(vel).Magnitude
+
+	local wasGrounded = grounded
+	grounded = humanoid.FloorMaterial ~= Enum.Material.Air
+	if grounded and not wasGrounded then
+		onLand(-prevVy)
+	elseif wasGrounded and not grounded then
+		airStart = t
+	end
+	prevVy = vel.Y
+
+	local stunned = char:GetAttribute("Stunned") == true
+	if stunned and state ~= "Normal" then
+		exitState()
+	end
+
+	if state == "Slide" or state == "Roll" then
+		tickSlide(dt, t)
+	elseif state == "WallRun" then
+		tickWallRun(dt, t)
+	elseif state == "Vault" then
+		tickVault(t)
+	elseif state == "Dash" then
+		tickDash(t)
+	elseif not stunned then
+		updateMomentum(dt, horiz)
+		if not grounded then
+			tryWallRun(t, vel, horiz)
+		end
+		if state == "Normal" and t - lastVaultCheck > 0.08 then
+			lastVaultCheck = t
+			tryVault(t, horiz)
+		end
+	end
+
+	applySpeed(t, stunned)
+
+	local camTarget = state == "Slide" and Vector3.new(0, -1.6, 0) or Vector3.zero
+	humanoid.CameraOffset = humanoid.CameraOffset:Lerp(camTarget, 1 - math.exp(-12 * dt))
+	Effects.SetMomentum(momentum)
+end
+
+local function onCharacter(c)
+	char = c
+	humanoid = c:WaitForChild("Humanoid")
+	hrp = c:WaitForChild("HumanoidRootPart")
+	rootJoint = hrp:WaitForChild("RootJoint", 5)
+	rootC0 = rootJoint and rootJoint.C0
+
+	local attachment = Instance.new("Attachment")
+	attachment.Name = "BR_Attach"
+	attachment.Parent = hrp
+	lv = Instance.new("LinearVelocity")
+	lv.Name = "BR_Override"
+	lv.Attachment0 = attachment
+	lv.RelativeTo = Enum.ActuatorRelativeTo.World
+	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+	lv.ForceLimitMode = Enum.ForceLimitMode.PerAxis
+	lv.MaxAxesForce = Vector3.zero
+	lv.VectorVelocity = Vector3.zero
+	lv.Enabled = false
+	lv.Parent = hrp
+
+	rayParams.FilterDescendantsInstances = { c }
+	humanoid.UseJumpPower = true
+	humanoid.AutoRotate = true
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+	humanoid.StateChanged:Connect(function(_, new)
+		if new == Enum.HumanoidStateType.Jumping then
+			onJumped()
+		end
+	end)
+
+	state = "Normal"
+	momentum = 0
+	grounded = true
+	prevVy = 0
+	dashCharges = 1
+	lastWallPart = nil
+	Effects.SetRoll(0)
+end
+
+------------------------------------------------------------------ public
+
+function Movement.slide()
+	if not char or not hrp then
+		return
+	end
+	if grounded then
+		startSlide()
+	else
+		slideBuffer = now() -- press just before landing to roll
+	end
+end
+
+function Movement.dash()
+	if char and hrp then
+		startDash()
+	end
+end
+
+function Movement.applyImpulse(v)
+	if not hrp or not humanoid or humanoid.Health <= 0 then
+		return
+	end
+	if state ~= "Normal" then
+		exitState()
+	end
+	hrp.AssemblyLinearVelocity = v
+	momentum = math.max(0, momentum - 0.3)
+	Effects.Shake(1.5, 0.3)
+end
+
+function Movement.onAbility(kind, data)
+	if not hrp or not humanoid or humanoid.Health <= 0 then
+		return
+	end
+	if kind == "Blink" then
+		if state ~= "Normal" then
+			exitState()
+		end
+		local md = flat(humanoid.MoveDirection)
+		local dir = md.Magnitude > 0.1 and md.Unit or flat(workspace.CurrentCamera.CFrame.LookVector).Unit
+		local hit = ray(hrp.Position, dir * M.BlinkDistance)
+		local travel = hit and math.max(0, hit.Distance - 2.5) or M.BlinkDistance
+		hrp.CFrame = hrp.CFrame + dir * travel
+		Effects.Shake(0.4, 0.15)
+		Effects.FovKick(14)
+	elseif kind == "Teleport" and typeof(data) == "CFrame" then
+		if state ~= "Normal" then
+			exitState()
+		end
+		hrp.CFrame = data
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		Effects.FovKick(16)
+	end
+end
+
+function Movement.getInfo()
+	local speed = hrp and flat(hrp.AssemblyLinearVelocity).Magnitude or 0
+	return { momentum = momentum, speed = speed, state = state }
+end
+
+function Movement.init()
+	player.CharacterAdded:Connect(onCharacter)
+	if player.Character then
+		task.spawn(onCharacter, player.Character)
+	end
+	RunService.Heartbeat:Connect(step)
+	RunService.Stepped:Connect(function()
+		-- keep the lowered torso/head from colliding with the floor while sliding or rolling
+		if char and (state == "Slide" or state == "Roll") then
+			local torso = char:FindFirstChild("Torso")
+			if torso then
+				torso.CanCollide = false
+			end
+			local head = char:FindFirstChild("Head")
+			if head then
+				head.CanCollide = false
+			end
+		end
+	end)
+	UserInputService.JumpRequest:Connect(onJumpRequest)
+end
+
+return Movement
+]]></ProtectedString>
+</Properties>
+</Item>
+<Item class="ModuleScript" referent="RBX19">
+<Properties>
+<string name="Name">UI</string>
+<ProtectedString name="Source"><![CDATA[-- HUD, character select, and touch buttons. Built entirely in code (no assets).
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local Characters = require(RS:WaitForChild("Shared"):WaitForChild("Characters"))
+
+local UI = {}
+local player = Players.LocalPlayer
+local refs = {}
+local cb = {}
+local abilityReadyAt, abilityRecast = 0, false
+
+local RED = Color3.fromRGB(200, 20, 40)
+local DARK = Color3.fromRGB(16, 8, 12)
+local WHITE = Color3.new(1, 1, 1)
+
+local function make(class, props, parent)
+	local inst = Instance.new(class)
+	for k, v in props do
+		inst[k] = v
+	end
+	inst.Parent = parent
+	return inst
+end
+
+local function corner(inst, r)
+	make("UICorner", { CornerRadius = UDim.new(0, r) }, inst)
+end
+
+local function label(props, parent)
+	if props.BackgroundTransparency == nil then
+		props.BackgroundTransparency = 1
+	end
+	props.Font = props.Font or Enum.Font.GothamBold
+	props.TextColor3 = props.TextColor3 or WHITE
+	props.TextStrokeTransparency = props.TextStrokeTransparency or 0.5
+	return make("TextLabel", props, parent)
+end
+
+local function button(props, parent, onClick)
+	props.AutoButtonColor = true
+	props.BackgroundColor3 = props.BackgroundColor3 or DARK
+	props.BackgroundTransparency = props.BackgroundTransparency or 0.25
+	props.Font = props.Font or Enum.Font.GothamBold
+	props.TextColor3 = props.TextColor3 or WHITE
+	local b = make("TextButton", props, parent)
+	b.Activated:Connect(onClick)
+	return b
+end
+
+local function refreshSelection()
+	local current = player:GetAttribute("PendingCharacterId") or player:GetAttribute("CharacterId")
+	for id, b in refs.charButtons do
+		b.BackgroundColor3 = (id == current) and Color3.fromRGB(110, 14, 28) or DARK
+	end
+	local def = Characters.Data[player:GetAttribute("CharacterId") or "Shifter"]
+	if def then
+		refs.ability.Text = def.Ability:upper()
+	end
+end
+
+function UI.setAbilityState(readyAt, recast)
+	abilityReadyAt, abilityRecast = readyAt, recast
+end
+
+function UI.notify(text)
+	refs.toast.Text = text
+	refs.toast.TextTransparency = 0
+	refs.toast.TextStrokeTransparency = 0.5
+	TweenService:Create(
+		refs.toast,
+		TweenInfo.new(0.6, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, 0, false, 2.5),
+		{ TextTransparency = 1, TextStrokeTransparency = 1 }
+	):Play()
+end
+
+function UI.flash(color)
+	refs.flash.BackgroundColor3 = color or RED
+	refs.flash.BackgroundTransparency = 0.45
+	TweenService:Create(refs.flash, TweenInfo.new(0.6), { BackgroundTransparency = 1 }):Play()
+end
+
+local function showBanner(raw)
+	local text = string.match(raw or "", "^%d+|(.*)$") or raw or ""
+	refs.banner.Text = text
+	refs.banner.TextTransparency = 0
+	refs.banner.TextStrokeTransparency = 0
+	TweenService:Create(
+		refs.banner,
+		TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 1.6),
+		{ TextTransparency = 1, TextStrokeTransparency = 1 }
+	):Play()
+end
+
+function UI.init(callbacks)
+	cb = callbacks
+	local touch = UserInputService.TouchEnabled
+
+	local gui = make("ScreenGui", {
+		Name = "BR_UI",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	}, player:WaitForChild("PlayerGui"))
+
+	refs.flash = make("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = RED,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 0,
+	}, gui)
+
+	-- top status
+	refs.state = label({
+		Size = UDim2.new(0, 420, 0, 36),
+		Position = UDim2.new(0.5, -210, 0, 10),
+		TextSize = 28,
+		Font = Enum.Font.GothamBlack,
+	}, gui)
+	refs.role = label({
+		Size = UDim2.new(0, 520, 0, 24),
+		Position = UDim2.new(0.5, -260, 0, 46),
+		TextSize = 16,
+	}, gui)
+	refs.toast = label({
+		Size = UDim2.new(0, 520, 0, 24),
+		Position = UDim2.new(0.5, -260, 0, 72),
+		TextSize = 16,
+		TextTransparency = 1,
+		TextStrokeTransparency = 1,
+	}, gui)
+	refs.banner = label({
+		Size = UDim2.new(1, 0, 0, 70),
+		Position = UDim2.new(0, 0, 0.3, 0),
+		TextSize = 48,
+		Font = Enum.Font.GothamBlack,
+		TextColor3 = Color3.fromRGB(255, 70, 80),
+		TextTransparency = 1,
+		TextStrokeTransparency = 1,
+	}, gui)
+
+	-- momentum bar
+	local barBack = make("Frame", {
+		Size = UDim2.new(0, 320, 0, 14),
+		Position = UDim2.new(0.5, -160, 1, -52),
+		BackgroundColor3 = DARK,
+		BackgroundTransparency = 0.2,
+		BorderSizePixel = 0,
+	}, gui)
+	corner(barBack, 7)
+	refs.barFill = make("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = RED,
+		BorderSizePixel = 0,
+	}, barBack)
+	corner(refs.barFill, 7)
+	refs.speed = label({
+		Size = UDim2.new(0, 320, 0, 20),
+		Position = UDim2.new(0.5, -160, 1, -74),
+		TextSize = 14,
+	}, gui)
+
+	-- ability button
+	local abilityPos = touch and UDim2.new(1, -230, 1, -190) or UDim2.new(0.5, 190, 1, -76)
+	local abilitySize = touch and UDim2.fromOffset(84, 84) or UDim2.fromOffset(170, 48)
+	refs.ability = button({
+		Size = abilitySize,
+		Position = abilityPos,
+		TextSize = touch and 13 or 16,
+		TextWrapped = true,
+		Text = "ABILITY",
+	}, gui, function()
+		cb.ability()
+	end)
+	corner(refs.ability, touch and 42 or 10)
+	refs.cooldown = make("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.45,
+		BorderSizePixel = 0,
+		ZIndex = 3,
+	}, refs.ability)
+	corner(refs.cooldown, touch and 42 or 10)
+	refs.abilityInfo = label({
+		Size = UDim2.new(0, 170, 0, 16),
+		Position = UDim2.new(0.5, 190, 1, -96),
+		TextSize = 12,
+		Text = "",
+	}, gui)
+	refs.abilityInfo.Visible = not touch
+
+	-- touch buttons (jump is the default Roblox button)
+	if touch then
+		local function touchButton(text, pos, fn)
+			local b = button({
+				Size = UDim2.fromOffset(76, 76),
+				Position = pos,
+				Text = text,
+				TextSize = 14,
+			}, gui, fn)
+			corner(b, 38)
+			return b
+		end
+		touchButton("SLIDE", UDim2.new(1, -200, 1, -92), function()
+			cb.slide()
+		end)
+		touchButton("DASH", UDim2.new(1, -112, 1, -214), function()
+			cb.dash()
+		end)
+	else
+		label({
+			Size = UDim2.new(0, 480, 0, 18),
+			Position = UDim2.new(0, 12, 1, -26),
+			TextSize = 13,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "WASD move  |  Space jump/hop  |  C slide  |  Q dash  |  E ability",
+		}, gui)
+	end
+
+	-- character select
+	refs.charPanel = make("Frame", {
+		Size = UDim2.new(0, 250, 0, 372),
+		Position = UDim2.new(0, 12, 0.5, -170),
+		BackgroundColor3 = DARK,
+		BackgroundTransparency = 0.3,
+		BorderSizePixel = 0,
+		Visible = true,
+	}, gui)
+	corner(refs.charPanel, 10)
+	make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, refs.charPanel)
+	make("UIPadding", {
+		PaddingTop = UDim.new(0, 8),
+		PaddingLeft = UDim.new(0, 8),
+		PaddingRight = UDim.new(0, 8),
+	}, refs.charPanel)
+	refs.charButtons = {}
+	for i, id in Characters.Order do
+		local def = Characters.Data[id]
+		local b = button({
+			Size = UDim2.new(1, 0, 0, 64),
+			LayoutOrder = i,
+			TextSize = 12,
+			TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = ("%s  -  %s\n%s"):format(def.Name:upper(), def.Ability, def.Desc),
+		}, refs.charPanel, function()
+			cb.select(id)
+		end)
+		corner(b, 8)
+		make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, b)
+		make("UIStroke", { Color = def.Color, Thickness = 1.5 }, b)
+		refs.charButtons[id] = b
+	end
+
+	local toggle = button({
+		Size = UDim2.fromOffset(130, 34),
+		Position = UDim2.new(0, 12, 0, 12),
+		Text = "CHARACTERS",
+		TextSize = 14,
+	}, gui, function()
+		refs.charPanel.Visible = not refs.charPanel.Visible
+	end)
+	corner(toggle, 8)
+	refs.charPanel.Position = UDim2.new(0, 12, 0, 54)
+
+	player:GetAttributeChangedSignal("CharacterId"):Connect(refreshSelection)
+	player:GetAttributeChangedSignal("PendingCharacterId"):Connect(refreshSelection)
+	workspace:GetAttributeChangedSignal("Banner"):Connect(function()
+		showBanner(workspace:GetAttribute("Banner"))
+	end)
+	refreshSelection()
+
+	RunService.RenderStepped:Connect(function()
+		local state = workspace:GetAttribute("RoundState") or "Waiting"
+		local endsAt = workspace:GetAttribute("RoundEndsAt") or 0
+		local left = math.max(0, endsAt - workspace:GetServerTimeNow())
+
+		if state == "Waiting" then
+			refs.state.Text = "WAITING FOR PLAYERS"
+		elseif state == "Intermission" then
+			refs.state.Text = ("NEXT ROUND IN %d"):format(math.ceil(left))
+		elseif state == "Round" then
+			refs.state.Text = ("%d:%02d"):format(math.floor(left / 60), math.floor(left % 60))
+		else
+			refs.state.Text = "ROUND OVER"
+		end
+
+		local role = player:GetAttribute("Role")
+		if role == "Hunter" then
+			refs.role.Text = "YOU ARE A HUNTER - INFECT EVERYONE"
+			refs.role.TextColor3 = Color3.fromRGB(255, 70, 80)
+		elseif role == "Survivor" then
+			refs.role.Text = "SURVIVOR - DON'T GET TAGGED"
+			refs.role.TextColor3 = Color3.fromRGB(120, 255, 160)
+		else
+			refs.role.Text = "LOBBY - PRACTICE YOUR MOVEMENT"
+			refs.role.TextColor3 = WHITE
+		end
+
+		local info = cb.getInfo()
+		refs.barFill.Size = UDim2.fromScale(info.momentum, 1)
+		refs.speed.Text = ("%d studs/s"):format(math.floor(info.speed + 0.5))
+
+		local id = player:GetAttribute("CharacterId") or "Shifter"
+		local def = Characters.Data[id]
+		local remaining = abilityReadyAt - workspace:GetServerTimeNow()
+		if abilityRecast then
+			refs.cooldown.Size = UDim2.fromScale(0, 1)
+			refs.abilityInfo.Text = "PRESS AGAIN TO SWAP"
+		elseif remaining > 0 and def then
+			refs.cooldown.Size = UDim2.fromScale(math.clamp(remaining / def.Cooldown, 0, 1), 1)
+			refs.abilityInfo.Text = ("%.1fs"):format(remaining)
+		else
+			refs.cooldown.Size = UDim2.fromScale(0, 1)
+			refs.abilityInfo.Text = "READY"
+		end
+	end)
+end
+
+return UI
+]]></ProtectedString>
+</Properties>
+</Item>
+</Item>
+<Item class="LocalScript" referent="RBX20">
+<Properties>
+<string name="Name">ClientMain</string>
+<ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local Shared = RS:WaitForChild("Shared")
+local Remotes = require(Shared:WaitForChild("Remotes"))
+
+local Client = script.Parent:WaitForChild("Client")
+local Movement = require(Client:WaitForChild("Movement"))
+local Effects = require(Client:WaitForChild("Effects"))
+local Gore = require(Client:WaitForChild("Gore"))
+local UI = require(Client:WaitForChild("UI"))
+
+Movement.init()
+UI.init({
+	getInfo = Movement.getInfo,
+	select = function(id)
+		Remotes.SelectCharacter:FireServer(id)
+	end,
+	slide = Movement.slide,
+	dash = Movement.dash,
+	ability = function()
+		Remotes.UseAbility:FireServer()
+	end,
+})
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then
+		return
+	end
+	local k = input.KeyCode
+	if k == Enum.KeyCode.C or k == Enum.KeyCode.LeftControl or k == Enum.KeyCode.ButtonB then
+		Movement.slide()
+	elseif k == Enum.KeyCode.Q or k == Enum.KeyCode.ButtonX then
+		Movement.dash()
+	elseif k == Enum.KeyCode.E or k == Enum.KeyCode.ButtonY then
+		Remotes.UseAbility:FireServer()
+	end
+end)
+
+Remotes.AbilityState.OnClientEvent:Connect(UI.setAbilityState)
+Remotes.AbilityFired.OnClientEvent:Connect(Movement.onAbility)
+Remotes.Impulse.OnClientEvent:Connect(function(v)
+	if typeof(v) == "Vector3" then
+		Movement.applyImpulse(v)
+	end
+end)
+Remotes.Notify.OnClientEvent:Connect(UI.notify)
+Remotes.Effect.OnClientEvent:Connect(function(kind, data)
+	Effects.handle(kind, data)
+	if kind == "Tag" and data.victim == player.UserId then
+		UI.flash(Color3.fromRGB(200, 0, 30))
+	end
+end)
+
+workspace:GetAttributeChangedSignal("RoundState"):Connect(function()
+	if workspace:GetAttribute("RoundState") == "Intermission" then
+		Gore.Clear()
+	end
+end)
+]]></ProtectedString>
+</Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</roblox>
