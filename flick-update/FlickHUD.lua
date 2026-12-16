@@ -49,8 +49,8 @@ local function bindKills()
 end
 task.spawn(bindKills)
 
-local popups = mk("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = ud(0.5, 40, 0.5, -22), Size = UDim2.fromOffset(200, 120), BackgroundTransparency = 1}, gui)
-mk("UIListLayout", {HorizontalAlignment = Enum.HorizontalAlignment.Left, SortOrder = Enum.SortOrder.LayoutOrder}, popups)
+local popups = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0.31, 0), Size = UDim2.fromOffset(240, 160), BackgroundTransparency = 1}, gui)
+mk("UIListLayout", {HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder}, popups)
 local order, headUntil, lastEarned = 0, 0, lp:GetAttribute("CashEarned") or 0
 local function fade(label, delay)
 	task.delay(delay, function()
@@ -61,7 +61,7 @@ end
 local function popup(lines)
 	order += 1
 	for i, l in lines do
-		fade(text(popups, {LayoutOrder = order * 10 + i, Size = UDim2.fromOffset(200, 20), Text = l[1], TextSize = 17, TextColor3 = l[2], TextXAlignment = Enum.TextXAlignment.Left}), 1.6)
+		fade(text(popups, {LayoutOrder = order * 10 + i, Size = UDim2.fromOffset(240, 20), Text = l[1], TextSize = 17, TextColor3 = l[2]}), 1.6)
 	end
 end
 lp:GetAttributeChangedSignal("CashEarned"):Connect(function()
@@ -79,11 +79,18 @@ remotes:WaitForChild("Hit").OnClientEvent:Connect(function(kind)
 	if kind == "head" then headUntil = os.clock() + 0.6 end
 end)
 
-local killText = text(gui, {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0.62, 0), Size = UDim2.fromOffset(300, 24), Text = "", TextSize = 20, TextColor3 = YELLOW, TextTransparency = 1, TextStrokeTransparency = 1})
+local killList = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0.68, 0), Size = UDim2.fromOffset(320, 90), BackgroundTransparency = 1}, gui)
+mk("UIListLayout", {HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder}, killList)
+local killOrder = 0
+local function killLine(msg, color, life)
+	killOrder += 1
+	local l = text(killList, {LayoutOrder = killOrder, Size = UDim2.fromOffset(320, 20), RichText = true, Text = msg, TextSize = 16, TextColor3 = color})
+	fade(l, life)
+end
 local feed = mk("Frame", {AnchorPoint = Vector2.new(1, 0), Position = ud(1, -12, 0, 120), Size = UDim2.fromOffset(190, 140), BackgroundTransparency = 1}, gui)
 mk("UIListLayout", {HorizontalAlignment = Enum.HorizontalAlignment.Right, SortOrder = Enum.SortOrder.LayoutOrder}, feed)
 local feedHead = text(feed, {LayoutOrder = 0, Size = UDim2.fromOffset(190, 20), Text = "Kills:", TextSize = 16, TextXAlignment = Enum.TextXAlignment.Right, Visible = false})
-local feedOrder, feedCount, killToken = 0, 0, 0
+local feedOrder, feedCount = 0, 0
 local function feedLine(msg, color)
 	feedOrder += 1
 	feedCount += 1
@@ -99,59 +106,10 @@ remotes:WaitForChild("Kill").OnClientEvent:Connect(function(killer, victim, head
 	if killer == lp.Name then
 		if headshot == true then headUntil = os.clock() + 0.6 end
 		if on("KillFeed") then feedLine(tostring(victim), YELLOW) end
-		if on("KillText") then
-			killToken += 1
-			local mine = killToken
-			killText.Text = "X  " .. tostring(victim)
-			killText.TextColor3, killText.TextTransparency, killText.TextStrokeTransparency = YELLOW, 0, 0
-			task.delay(1.6, function()
-				if killToken == mine then TS:Create(killText, TweenInfo.new(0.4), {TextTransparency = 1, TextStrokeTransparency = 1}):Play() end
-			end)
-		end
+		if on("KillText") then killLine("x  " .. tostring(victim), YELLOW, 2.2) end
 	elseif victim == lp.Name and on("KillText") then
-		killToken += 1
-		local mine = killToken
-		killText.Text = "KILLED BY " .. tostring(killer)
-		killText.TextColor3, killText.TextTransparency, killText.TextStrokeTransparency = rgb(255, 90, 80), 0, 0
-		task.delay(2.5, function()
-			if killToken == mine then TS:Create(killText, TweenInfo.new(0.4), {TextTransparency = 1, TextStrokeTransparency = 1}):Play() end
-		end)
+		killLine("KILLED BY " .. tostring(killer), rgb(255, 90, 80), 2.5)
 	end
-end)
-
-local xpLabel = text(gui, {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 46), Size = UDim2.fromOffset(300, 14), Text = "", TextSize = 12, TextColor3 = CYAN})
-local xpTrack = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 62), Size = UDim2.fromOffset(240, 6), BackgroundColor3 = rgb(12, 18, 36), BackgroundTransparency = 0.2, BorderSizePixel = 0}, gui)
-mk("UIStroke", {Color = rgb(0, 0, 0), Thickness = 1}, xpTrack)
-local xpFill = mk("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = CYAN, BorderSizePixel = 0}, xpTrack)
-local lastTotal = lp:GetAttribute("XPTotal") or 0
-local function refreshXp()
-	local level, xp, need = lp:GetAttribute("Level"), lp:GetAttribute("XP"), lp:GetAttribute("XPNeed")
-	if typeof(level) ~= "number" or typeof(xp) ~= "number" or typeof(need) ~= "number" then return end
-	xpLabel.Text = string.format("Level %d   %d/%d XP", level, xp, need)
-	TS:Create(xpFill, TweenInfo.new(0.3), {Size = UDim2.fromScale(math.clamp(xp / need, 0, 1), 1)}):Play()
-end
-for _, n in {"Level", "XP", "XPNeed"} do lp:GetAttributeChangedSignal(n):Connect(refreshXp) end
-refreshXp()
-lp:GetAttributeChangedSignal("XPTotal"):Connect(function()
-	local now = lp:GetAttribute("XPTotal") or 0
-	local gain = now - lastTotal
-	lastTotal = now
-	if gain > 0 and on("RewardText") then
-		task.delay(0.15, function() popup({{"+" .. gain .. " XP", CYAN}}) end)
-	end
-end)
-local levelText = text(gui, {AnchorPoint = Vector2.new(0.5, 0.5), Position = ud(0.5, 0, 0.3, 0), Size = UDim2.fromOffset(300, 40), Text = "", TextSize = 30, TextColor3 = YELLOW, TextTransparency = 1, TextStrokeTransparency = 1})
-local levelToken = 0
-lp:GetAttributeChangedSignal("LevelUp"):Connect(function()
-	local lv = lp:GetAttribute("LevelUp")
-	if typeof(lv) ~= "number" or not on("LevelPopups") then return end
-	levelToken += 1
-	local mine = levelToken
-	levelText.Text = "LEVEL UP!  " .. lv
-	levelText.TextTransparency, levelText.TextStrokeTransparency = 0, 0
-	task.delay(2, function()
-		if levelToken == mine then TS:Create(levelText, TweenInfo.new(0.5), {TextTransparency = 1, TextStrokeTransparency = 1}):Play() end
-	end)
 end)
 
 local row = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 76), Size = UDim2.fromOffset(300, 48), BackgroundTransparency = 1}, gui)
