@@ -5282,7 +5282,14 @@ openCrate.Activated:Connect(function()
 		res.item = items[res.cat .. ":" .. res.id]
 		local ev = RS:FindFirstChild("CrateReelPlay")
 		if ev then
+			local before = lp:GetAttribute("ReelShown")
 			ev:Fire(res, pool)
+			task.delay(1.5, function()
+				if busy and lp:GetAttribute("ReelShown") == before then
+					busy = false
+					say("Won " .. tostring(res.name) .. " (" .. tostring(res.tier) .. "). The reel animation failed to start, check Output.", BAD)
+				end
+			end)
 		else
 			busy = false
 			say("Crate opened: " .. res.name .. ". CrateReel script is missing.", BAD)
@@ -5440,8 +5447,10 @@ doneBtn.Activated:Connect(function()
 end)
 playEv.Event:Connect(function(res, pool)
 	panel.Visible = true
-	local ok = pcall(play, res, pool)
+	lp:SetAttribute("ReelShown", os.clock())
+	local ok, err = pcall(play, res, pool)
 	if not ok then
+		warn("CrateReel: " .. tostring(err))
 		reel.Visible = true
 		resultLabel.Text, resultLabel.TextColor3 = tostring(res.tier) .. ": " .. string.upper(tostring(res.name)), TIER[res.tier] or WHITE
 		subLabel.Text = if res.dup then "DUPLICATE - REFUNDED $" .. tostring(res.refund) else "NEW ITEM UNLOCKED"
