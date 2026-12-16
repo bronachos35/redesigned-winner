@@ -119,7 +119,42 @@ remotes:WaitForChild("Kill").OnClientEvent:Connect(function(killer, victim, head
 	end
 end)
 
-local row = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 68), Size = UDim2.fromOffset(300, 48), BackgroundTransparency = 1}, gui)
+local xpLabel = text(gui, {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 46), Size = UDim2.fromOffset(300, 14), Text = "", TextSize = 12, TextColor3 = CYAN})
+local xpTrack = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 62), Size = UDim2.fromOffset(240, 6), BackgroundColor3 = rgb(12, 18, 36), BackgroundTransparency = 0.2, BorderSizePixel = 0}, gui)
+mk("UIStroke", {Color = rgb(0, 0, 0), Thickness = 1}, xpTrack)
+local xpFill = mk("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = CYAN, BorderSizePixel = 0}, xpTrack)
+local lastTotal = lp:GetAttribute("XPTotal") or 0
+local function refreshXp()
+	local level, xp, need = lp:GetAttribute("Level"), lp:GetAttribute("XP"), lp:GetAttribute("XPNeed")
+	if typeof(level) ~= "number" or typeof(xp) ~= "number" or typeof(need) ~= "number" then return end
+	xpLabel.Text = string.format("Level %d   %d/%d XP", level, xp, need)
+	TS:Create(xpFill, TweenInfo.new(0.3), {Size = UDim2.fromScale(math.clamp(xp / need, 0, 1), 1)}):Play()
+end
+for _, n in {"Level", "XP", "XPNeed"} do lp:GetAttributeChangedSignal(n):Connect(refreshXp) end
+refreshXp()
+lp:GetAttributeChangedSignal("XPTotal"):Connect(function()
+	local now = lp:GetAttribute("XPTotal") or 0
+	local gain = now - lastTotal
+	lastTotal = now
+	if gain > 0 and on("RewardText") then
+		task.delay(0.15, function() popup({{"+" .. gain .. " XP", CYAN}}) end)
+	end
+end)
+local levelText = text(gui, {AnchorPoint = Vector2.new(0.5, 0.5), Position = ud(0.5, 0, 0.3, 0), Size = UDim2.fromOffset(300, 40), Text = "", TextSize = 30, TextColor3 = YELLOW, TextTransparency = 1, TextStrokeTransparency = 1})
+local levelToken = 0
+lp:GetAttributeChangedSignal("LevelUp"):Connect(function()
+	local lv = lp:GetAttribute("LevelUp")
+	if typeof(lv) ~= "number" or not on("LevelPopups") then return end
+	levelToken += 1
+	local mine = levelToken
+	levelText.Text = "LEVEL UP!  " .. lv
+	levelText.TextTransparency, levelText.TextStrokeTransparency = 0, 0
+	task.delay(2, function()
+		if levelToken == mine then TS:Create(levelText, TweenInfo.new(0.5), {TextTransparency = 1, TextStrokeTransparency = 1}):Play() end
+	end)
+end)
+
+local row = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 76), Size = UDim2.fromOffset(300, 48), BackgroundTransparency = 1}, gui)
 mk("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, row)
 local thumbs, slots = {}, {}
 for i = 1, 6 do

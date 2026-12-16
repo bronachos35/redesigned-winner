@@ -2358,9 +2358,94 @@ game:BindToClose(function()
 end)
 ]]></ProtectedString></Properties>
 </Item>
+<Item class="Script" referent="RBX00000011"><Properties><string name="Name">XpServer</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+local DataStoreService = game:GetService("DataStoreService")
+
+local store = DataStoreService:GetDataStore("SniperXP_v1")
+local state = {}
+
+local function need(level)
+	return math.floor(50 + 89.5 * level)
+end
+local function publish(player, s)
+	player:SetAttribute("Level", s.level)
+	player:SetAttribute("XP", s.xp)
+	player:SetAttribute("XPNeed", need(s.level))
+	player:SetAttribute("XPTotal", s.total)
+end
+local function try(fn)
+	for i = 1, 3 do
+		local ok, res = pcall(fn)
+		if ok then return true, res end
+		task.wait(i)
+	end
+	return false, nil
+end
+local function save(player)
+	local s = state[player]
+	if not (s and s.canSave) then return end
+	try(function()
+		store:SetAsync(tostring(player.UserId), {level = s.level, xp = s.xp})
+	end)
+end
+
+local function give(player, amount)
+	local s = state[player]
+	if not s then return end
+	s.xp += amount
+	s.total += amount
+	local before = s.level
+	while s.xp >= need(s.level) do
+		s.xp -= need(s.level)
+		s.level += 1
+	end
+	publish(player, s)
+	if s.level > before then player:SetAttribute("LevelUp", s.level) end
+end
+
+local function setup(player)
+	local s = {level = 1, xp = 0, total = 0, canSave = false}
+	state[player] = s
+	publish(player, s)
+	local ok, data = try(function() return store:GetAsync(tostring(player.UserId)) end)
+	if not state[player] then return end
+	if ok then
+		s.canSave = true
+		if typeof(data) == "table" and typeof(data.level) == "number" and typeof(data.xp) == "number" then
+			s.level, s.xp = math.clamp(math.floor(data.level), 1, 999), math.max(0, math.floor(data.xp))
+		end
+		publish(player, s)
+	end
+	local last = player:GetAttribute("CashEarned") or 0
+	player:GetAttributeChangedSignal("CashEarned"):Connect(function()
+		local now = player:GetAttribute("CashEarned") or 0
+		local gain = now - last
+		last = now
+		if gain > 0 then give(player, if gain >= 10 then 40 else 25) end
+	end)
+	task.spawn(function()
+		while state[player] do
+			task.wait(90)
+			save(player)
+		end
+	end)
+end
+
+Players.PlayerAdded:Connect(setup)
+for _, p in Players:GetPlayers() do task.spawn(setup, p) end
+Players.PlayerRemoving:Connect(function(p)
+	save(p)
+	state[p] = nil
+end)
+game:BindToClose(function()
+	for _, p in Players:GetPlayers() do task.spawn(save, p) end
+	task.wait(2)
+end)
+]]></ProtectedString></Properties>
 </Item>
-<Item class="Folder" referent="RBX00000011"><Properties><string name="Name">2 ReplicatedStorage</string></Properties>
-<Item class="ModuleScript" referent="RBX00000012"><Properties><string name="Name">SniperConfig</string><ProtectedString name="Source"><![CDATA[--!strict
+</Item>
+<Item class="Folder" referent="RBX00000012"><Properties><string name="Name">2 ReplicatedStorage</string></Properties>
+<Item class="ModuleScript" referent="RBX00000013"><Properties><string name="Name">SniperConfig</string><ProtectedString name="Source"><![CDATA[--!strict
 local Config = {
 	Version = "2026-12-07-r15",
 	WalkSpeed = 11,
@@ -2441,7 +2526,7 @@ local Config = {
 return Config
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="ModuleScript" referent="RBX00000013"><Properties><string name="Name">SettingsData</string><ProtectedString name="Source"><![CDATA[-- ModuleScript named SettingsData in ReplicatedStorage. The list of settings shown in the menu (SettingsClient and CrosshairPreview read it).
+<Item class="ModuleScript" referent="RBX00000014"><Properties><string name="Name">SettingsData</string><ProtectedString name="Source"><![CDATA[-- ModuleScript named SettingsData in ReplicatedStorage. The list of settings shown in the menu (SettingsClient and CrosshairPreview read it).
 local rgb = Color3.fromRGB
 local COLORS = {White = rgb(255, 255, 255), Green = rgb(49, 254, 80), Cyan = rgb(0, 224, 253), Yellow = rgb(253, 219, 63), Orange = rgb(254, 138, 43), Red = rgb(254, 64, 64), Pink = rgb(255, 78, 207)}
 local COLOR_NAMES = {"White", "Green", "Cyan", "Yellow", "Orange", "Red", "Pink"}
@@ -2509,8 +2594,8 @@ return {TABS = TABS, COLORS = COLORS, COLOR_NAMES = COLOR_NAMES, defaultOf = def
 ]]></ProtectedString></Properties>
 </Item>
 </Item>
-<Item class="Folder" referent="RBX00000014"><Properties><string name="Name">3 StarterPlayerScripts</string></Properties>
-<Item class="LocalScript" referent="RBX00000015"><Properties><string name="Name">SettingsClient</string><ProtectedString name="Source"><![CDATA[-- LocalScript in StarterPlayerScripts. Flick-style settings menu (Crosshair / Controls / Video / Sound / Game).
+<Item class="Folder" referent="RBX00000015"><Properties><string name="Name">3 StarterPlayerScripts</string></Properties>
+<Item class="LocalScript" referent="RBX00000016"><Properties><string name="Name">SettingsClient</string><ProtectedString name="Source"><![CDATA[-- LocalScript in StarterPlayerScripts. Flick-style settings menu (Crosshair / Controls / Video / Sound / Game).
 -- Every value is a player attribute named like its key; other scripts read them. SettingsServer saves them.
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -2767,7 +2852,7 @@ task.spawn(function()
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000016"><Properties><string name="Name">CrosshairPreview</string><ProtectedString name="Source"><![CDATA[-- LocalScript in StarterPlayerScripts. Fills the preview box on the Crosshair tab of the settings menu.
+<Item class="LocalScript" referent="RBX00000017"><Properties><string name="Name">CrosshairPreview</string><ProtectedString name="Source"><![CDATA[-- LocalScript in StarterPlayerScripts. Fills the preview box on the Crosshair tab of the settings menu.
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
@@ -2872,7 +2957,7 @@ button(host, "Test hit", fo(10, 295)).Activated:Connect(function() test(false) e
 button(host, "Test kill", fo(127, 295)).Activated:Connect(function() test(true) end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000017"><Properties><string name="Name">LookControl</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000018"><Properties><string name="Name">LookControl</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
 local lp, ws = Players.LocalPlayer, workspace
@@ -2958,7 +3043,7 @@ RunService:BindToRenderStep("LookControlOut", Enum.RenderPriority.Camera.Value +
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000018"><Properties><string name="Name">LayoutEditor</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000019"><Properties><string name="Name">LayoutEditor</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -3188,7 +3273,7 @@ RunService.RenderStepped:Connect(function()
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000019"><Properties><string name="Name">FpsPing</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX0000001A"><Properties><string name="Name">FpsPing</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local lp = Players.LocalPlayer
 
@@ -3215,7 +3300,7 @@ RunService.RenderStepped:Connect(function()
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX0000001A"><Properties><string name="Name">AudioSettings</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX0000001B"><Properties><string name="Name">AudioSettings</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local SoundService = game:GetService("SoundService")
 local lp = Players.LocalPlayer
 
@@ -3254,7 +3339,7 @@ for _, n in {"MasterVolume", "MusicVolume", "CrateVolume"} do
 end
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX0000001B"><Properties><string name="Name">SniperInput</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX0000001C"><Properties><string name="Name">SniperInput</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -3457,7 +3542,7 @@ RunService:BindToRenderStep("SniperCam", Enum.RenderPriority.Camera.Value + 2, f
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX0000001C"><Properties><string name="Name">SniperScope</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX0000001D"><Properties><string name="Name">SniperScope</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TS = game:GetService("TweenService")
@@ -3639,7 +3724,7 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX0000001D"><Properties><string name="Name">SniperFX</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX0000001E"><Properties><string name="Name">SniperFX</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TS = game:GetService("TweenService")
@@ -3837,7 +3922,7 @@ remotes:WaitForChild("Hit").OnClientEvent:Connect(function(kind)
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX0000001E"><Properties><string name="Name">SniperViewModel</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX0000001F"><Properties><string name="Name">SniperViewModel</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local lp, ws = Players.LocalPlayer, workspace
@@ -4112,7 +4197,7 @@ RunService:BindToRenderStep("SniperViewModel", Enum.RenderPriority.Camera.Value 
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX0000001F"><Properties><string name="Name">MoveClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000020"><Properties><string name="Name">MoveClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
 local RS = game:GetService("ReplicatedStorage")
@@ -4286,7 +4371,7 @@ RunService:BindToRenderStep("MoveCam", Enum.RenderPriority.Camera.Value + 3, fun
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000020"><Properties><string name="Name">ThirdArms</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000021"><Properties><string name="Name">ThirdArms</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Config = require(RS:WaitForChild("SniperConfig"))
@@ -4361,7 +4446,7 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000021"><Properties><string name="Name">ReloadHud</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000022"><Properties><string name="Name">ReloadHud</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local lp = Players.LocalPlayer
 local rgb = Color3.fromRGB
@@ -4389,7 +4474,7 @@ RunService.RenderStepped:Connect(function()
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000022"><Properties><string name="Name">FlickHUD</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000023"><Properties><string name="Name">FlickHUD</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local TS = game:GetService("TweenService")
 local lp = Players.LocalPlayer
@@ -4510,7 +4595,42 @@ remotes:WaitForChild("Kill").OnClientEvent:Connect(function(killer, victim, head
 	end
 end)
 
-local row = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 68), Size = UDim2.fromOffset(300, 48), BackgroundTransparency = 1}, gui)
+local xpLabel = text(gui, {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 46), Size = UDim2.fromOffset(300, 14), Text = "", TextSize = 12, TextColor3 = CYAN})
+local xpTrack = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 62), Size = UDim2.fromOffset(240, 6), BackgroundColor3 = rgb(12, 18, 36), BackgroundTransparency = 0.2, BorderSizePixel = 0}, gui)
+mk("UIStroke", {Color = rgb(0, 0, 0), Thickness = 1}, xpTrack)
+local xpFill = mk("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = CYAN, BorderSizePixel = 0}, xpTrack)
+local lastTotal = lp:GetAttribute("XPTotal") or 0
+local function refreshXp()
+	local level, xp, need = lp:GetAttribute("Level"), lp:GetAttribute("XP"), lp:GetAttribute("XPNeed")
+	if typeof(level) ~= "number" or typeof(xp) ~= "number" or typeof(need) ~= "number" then return end
+	xpLabel.Text = string.format("Level %d   %d/%d XP", level, xp, need)
+	TS:Create(xpFill, TweenInfo.new(0.3), {Size = UDim2.fromScale(math.clamp(xp / need, 0, 1), 1)}):Play()
+end
+for _, n in {"Level", "XP", "XPNeed"} do lp:GetAttributeChangedSignal(n):Connect(refreshXp) end
+refreshXp()
+lp:GetAttributeChangedSignal("XPTotal"):Connect(function()
+	local now = lp:GetAttribute("XPTotal") or 0
+	local gain = now - lastTotal
+	lastTotal = now
+	if gain > 0 and on("RewardText") then
+		task.delay(0.15, function() popup({{"+" .. gain .. " XP", CYAN}}) end)
+	end
+end)
+local levelText = text(gui, {AnchorPoint = Vector2.new(0.5, 0.5), Position = ud(0.5, 0, 0.3, 0), Size = UDim2.fromOffset(300, 40), Text = "", TextSize = 30, TextColor3 = YELLOW, TextTransparency = 1, TextStrokeTransparency = 1})
+local levelToken = 0
+lp:GetAttributeChangedSignal("LevelUp"):Connect(function()
+	local lv = lp:GetAttribute("LevelUp")
+	if typeof(lv) ~= "number" or not on("LevelPopups") then return end
+	levelToken += 1
+	local mine = levelToken
+	levelText.Text = "LEVEL UP!  " .. lv
+	levelText.TextTransparency, levelText.TextStrokeTransparency = 0, 0
+	task.delay(2, function()
+		if levelToken == mine then TS:Create(levelText, TweenInfo.new(0.5), {TextTransparency = 1, TextStrokeTransparency = 1}):Play() end
+	end)
+end)
+
+local row = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 76), Size = UDim2.fromOffset(300, 48), BackgroundTransparency = 1}, gui)
 mk("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, row)
 local thumbs, slots = {}, {}
 for i = 1, 6 do
@@ -4551,7 +4671,7 @@ task.spawn(function()
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000023"><Properties><string name="Name">KillFxClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000024"><Properties><string name="Name">KillFxClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
@@ -4836,7 +4956,7 @@ preview.Event:Connect(function(id)
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000024"><Properties><string name="Name">DeathClient</string><ProtectedString name="Source"><![CDATA[--!strict
+<Item class="LocalScript" referent="RBX00000025"><Properties><string name="Name">DeathClient</string><ProtectedString name="Source"><![CDATA[--!strict
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -5110,7 +5230,7 @@ localPlayer.CharacterAdded:Connect(function()
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000025"><Properties><string name="Name">CrateClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000026"><Properties><string name="Name">CrateClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local lp = Players.LocalPlayer
 local rgb, ud = Color3.fromRGB, UDim2.new
@@ -5272,7 +5392,7 @@ task.spawn(function()
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000026"><Properties><string name="Name">CrateReel</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000027"><Properties><string name="Name">CrateReel</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local TS = game:GetService("TweenService")
 local lp = Players.LocalPlayer
@@ -5385,7 +5505,7 @@ playEv.Event:Connect(function(res, pool)
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000027"><Properties><string name="Name">ViewAnim</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000028"><Properties><string name="Name">ViewAnim</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local lp, ws = Players.LocalPlayer, workspace
 
@@ -5463,7 +5583,7 @@ RunService:BindToRenderStep("ViewAnim", Enum.RenderPriority.Camera.Value + 4, fu
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000028"><Properties><string name="Name">RoundClient</string><ProtectedString name="Source"><![CDATA[--!strict
+<Item class="LocalScript" referent="RBX00000029"><Properties><string name="Name">RoundClient</string><ProtectedString name="Source"><![CDATA[--!strict
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -5588,7 +5708,7 @@ localPlayer:GetAttributeChangedSignal("InMap"):Connect(refresh)
 refresh()
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000029"><Properties><string name="Name">ErrorOverlay</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX0000002A"><Properties><string name="Name">ErrorOverlay</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LogService = game:GetService("LogService")
 
@@ -5718,7 +5838,7 @@ while true do
 end
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX0000002A"><Properties><string name="Name">ShopClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX0000002B"><Properties><string name="Name">ShopClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local lp = Players.LocalPlayer
 local rgb, ud = Color3.fromRGB, UDim2.new
@@ -5895,7 +6015,7 @@ say("Connecting...", DIM)
 task.spawn(connect)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX0000002B"><Properties><string name="Name">OwnerClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX0000002C"><Properties><string name="Name">OwnerClient</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local TS = game:GetService("TweenService")
 local lp = Players.LocalPlayer
