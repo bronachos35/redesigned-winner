@@ -1,3 +1,4 @@
+local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local TS = game:GetService("TweenService")
@@ -71,11 +72,17 @@ local function play(res, pool)
 	strip.Position = UDim2.fromOffset(0, 0)
 	resultLabel.Text, subLabel.Text = "", ""
 	equipBtn.Visible, doneBtn.Visible, reel.Visible = false, false, true
-	local half = clip.AbsoluteSize.X / 2
+	RunService.RenderStepped:Wait()
+	local width = clip.AbsoluteSize.X
+	if width <= 0 then width = panel.AbsoluteSize.X - 20 end
+	local half = width / 2
 	local target = half - ((winIndex - 1) * 106 + 50) + math.random(-30, 30)
 	local tw = TS:Create(strip, TweenInfo.new(4.5, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {Position = UDim2.fromOffset(target, 0)})
 	tw:Play()
-	tw.Completed:Wait()
+	local finished = false
+	tw.Completed:Once(function() finished = true end)
+	local t0 = os.clock()
+	while not finished and os.clock() - t0 < 6 do task.wait(0.1) end
 	local color = TIER[res.tier] or WHITE
 	resultLabel.Text, resultLabel.TextColor3 = res.tier .. ": " .. string.upper(res.name), color
 	if res.dup then

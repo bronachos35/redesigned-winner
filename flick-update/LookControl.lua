@@ -74,7 +74,7 @@ RunService:BindToRenderStep("LookControlIn", Enum.RenderPriority.Camera.Value + 
 		end
 	end
 	local newYaw = prevYaw + dYaw * factor + pullYaw
-	local newPitch = math.clamp(prevPitch + dPitch * factor * (if attr("InvertLook", false) then -1 else 1) + pullPitch, -1.45, 1.45)
+	local newPitch = math.clamp(prevPitch + dPitch * factor * (if attr("InvertLook", false) then -1 else 1) + pullPitch, -math.rad(78), math.rad(78))
 	cam.CFrame = CFrame.new(cam.CFrame.Position) * CFrame.fromEulerAnglesYXZ(newPitch, newYaw, 0)
 end)
 

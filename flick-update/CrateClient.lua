@@ -86,6 +86,7 @@ drawCards = function()
 	end
 end
 
+local token = 0
 openCrate.Activated:Connect(function()
 	local crate = crates[selected]
 	if busy or not crate or not crateRF then return end
@@ -94,32 +95,41 @@ openCrate.Activated:Connect(function()
 		return
 	end
 	busy = true
-	say("", DIM)
-	task.delay(25, function() busy = false end)
+	token += 1
+	local mine = token
+	say("Opening...", DIM)
+	task.delay(25, function()
+		if token == mine then busy = false end
+	end)
+	local function fail(msg)
+		if token == mine then busy = false end
+		say(msg, BAD)
+	end
 	local ok, res = pcall(function() return crateRF:InvokeServer("open", crate.id) end)
-	if ok and typeof(res) == "table" and res.ok == true then
+	if not (ok and typeof(res) == "table" and res.ok == true) then
+		fail(if ok and typeof(res) == "table" and res.msg then res.msg else "No answer from the server")
+		return
+	end
+	say("", DIM)
+	local ok2, err = pcall(function()
 		local pool = {}
 		for _, tr in crate.tiers do
 			for _, it in tr.items do table.insert(pool, {tier = tr.name, item = items[crate.cat .. ":" .. it.id]}) end
 		end
 		res.item = items[res.cat .. ":" .. res.id]
-		local ev = RS:FindFirstChild("CrateReelPlay")
-		if ev then
-			local before = lp:GetAttribute("ReelShown")
-			ev:Fire(res, pool)
-			task.delay(1.5, function()
-				if busy and lp:GetAttribute("ReelShown") == before then
-					busy = false
-					say("Won " .. tostring(res.name) .. " (" .. tostring(res.tier) .. "). The reel animation failed to start, check Output.", BAD)
-				end
-			end)
-		else
-			busy = false
-			say("Crate opened: " .. res.name .. ". CrateReel script is missing.", BAD)
-		end
-	else
-		busy = false
-		say(if ok and typeof(res) == "table" and res.msg then res.msg else "No answer from the server", BAD)
+		local ev = RS:WaitForChild("CrateReelPlay", 3)
+		if not ev then error("CrateReel script is missing") end
+		local before = lp:GetAttribute("ReelShown")
+		ev:Fire(res, pool)
+		task.delay(1.5, function()
+			if token == mine and busy and lp:GetAttribute("ReelShown") == before then
+				fail("Won " .. tostring(res.name) .. " (" .. tostring(res.tier) .. "). The reel failed to start, check Output.")
+			end
+		end)
+	end)
+	if not ok2 then
+		warn("CrateClient: " .. tostring(err))
+		fail("Won " .. tostring(res.name) .. " (" .. tostring(res.tier) .. "). The reel failed: " .. tostring(err))
 	end
 end)
 

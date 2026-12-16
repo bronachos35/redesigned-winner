@@ -70,22 +70,22 @@ end
 for i = 1, 4 do
 	mk("Frame", {Position = UDim2.fromScale(0, i / 5), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = rgb(255, 255, 255), BackgroundTransparency = 0.9, BorderSizePixel = 0}, dim)
 end
-local bar = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 8), Size = UDim2.fromOffset(640, 42), BackgroundColor3 = rgb(37, 35, 49), BorderSizePixel = 0}, gui)
+local bar = mk("Frame", {ZIndex = 10, AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 8), Size = UDim2.fromOffset(640, 42), BackgroundColor3 = rgb(37, 35, 49), BorderSizePixel = 0}, gui)
 mk("UICorner", {CornerRadius = UDim.new(0, 6)}, bar)
 mk("UIScale", {Scale = 1}, bar)
 mk("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, bar)
 mk("UIPadding", {PaddingLeft = UDim.new(0, 6)}, bar)
-local hint = mk("TextLabel", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 56), Size = UDim2.fromOffset(640, 18), BackgroundTransparency = 1, Font = Enum.Font.Montserrat, TextSize = 12, TextColor3 = rgb(197, 195, 208), Text = "Drag buttons to move them. Tap one to change its size or opacity, or hide it."}, gui)
+local hint = mk("TextLabel", {ZIndex = 10, AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 56), Size = UDim2.fromOffset(640, 18), BackgroundTransparency = 1, Font = Enum.Font.Montserrat, TextSize = 12, TextColor3 = rgb(197, 195, 208), Text = "Drag buttons to move them. Tap one to change its size or opacity, or hide it."}, gui)
 local order = 0
 local function tbtn(text, w, color, fn)
 	order += 1
-	local b = mk("TextButton", {LayoutOrder = order, Size = UDim2.fromOffset(w, 30), BackgroundColor3 = color, BorderSizePixel = 0, Font = Enum.Font.Arcade, TextSize = 13, Text = text, TextColor3 = rgb(255, 255, 255), AutoButtonColor = true}, bar)
+	local b = mk("TextButton", {ZIndex = 11, LayoutOrder = order, Size = UDim2.fromOffset(w, 30), BackgroundColor3 = color, BorderSizePixel = 0, Font = Enum.Font.Arcade, TextSize = 13, Text = text, TextColor3 = rgb(255, 255, 255), AutoButtonColor = true}, bar)
 	mk("UICorner", {CornerRadius = UDim.new(0, 4)}, b)
 	b.Activated:Connect(fn)
 	return b
 end
 local GREY = rgb(65, 62, 85)
-local info = mk("TextLabel", {LayoutOrder = 0, Size = UDim2.fromOffset(120, 30), BackgroundTransparency = 1, Font = Enum.Font.Arcade, TextSize = 12, TextColor3 = rgb(255, 255, 255), Text = "Tap a button", TextWrapped = true}, bar)
+local info = mk("TextLabel", {ZIndex = 11, LayoutOrder = 0, Size = UDim2.fromOffset(120, 30), BackgroundTransparency = 1, Font = Enum.Font.Arcade, TextSize = 12, TextColor3 = rgb(255, 255, 255), Text = "Tap a button", TextWrapped = true}, bar)
 
 local refreshProxies
 local function refreshInfo()
@@ -132,8 +132,16 @@ end)
 tbtn("Save", 56, rgb(42, 169, 60), function()
 	local str = serialize()
 	lp:SetAttribute("BtnLayout", str)
-	local remote = RS:FindFirstChild("SaveSettings")
-	if remote then remote:FireServer({BtnLayout = str}) end
+	task.spawn(function()
+		local remote = RS:WaitForChild("SaveSettings", 10)
+		local t0 = os.clock()
+		while lp:GetAttribute("SettingsLoaded") ~= true and os.clock() - t0 < 10 do task.wait(0.25) end
+		if remote then
+			remote:FireServer({BtnLayout = str})
+			task.wait(1)
+			remote:FireServer({BtnLayout = str})
+		end
+	end)
 	close()
 end)
 
@@ -156,7 +164,7 @@ function refreshProxies()
 			f.InputBegan:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 					selected = r.name
-					dragging = {input = input, start = input.Position, dx = s.dx, dy = s.dy, state = s}
+					dragging = {input = input, start = input.Position, dx = s.dx, dy = s.dy, state = s, cx = cx, cy = cy}
 					refreshInfo()
 				end
 			end)
@@ -170,14 +178,12 @@ UIS.InputChanged:Connect(function(input)
 	if not dragging then return end
 	if input == dragging.input or (dragging.input.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement) then
 		local d = input.Position - dragging.start
-		dragging.state.dx, dragging.state.dy = math.floor(dragging.dx + d.X), math.floor(dragging.dy + d.Y)
-		local name = selected
-		local p = name and proxies[name]
-		if p then
-			local startPos = p.frame.Position
-			p.frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + (dragging.state.dx - (dragging.lastDx or dragging.dx)), startPos.Y.Scale, startPos.Y.Offset + (dragging.state.dy - (dragging.lastDy or dragging.dy)))
-			dragging.lastDx, dragging.lastDy = dragging.state.dx, dragging.state.dy
-		end
+		local size = gui.AbsoluteSize
+		local dX = math.clamp(d.X, 24 - dragging.cx, size.X - 24 - dragging.cx)
+		local dY = math.clamp(d.Y, 24 - dragging.cy, size.Y - 24 - dragging.cy)
+		dragging.state.dx, dragging.state.dy = math.floor(dragging.dx + dX), math.floor(dragging.dy + dY)
+		local p = selected and proxies[selected]
+		if p then p.frame.Position = UDim2.fromOffset(dragging.cx + dX, dragging.cy + dY) end
 	end
 end)
 UIS.InputEnded:Connect(function(input)

@@ -22,9 +22,11 @@ local hud = Instance.new("ScreenGui")
 hud.Name = "SniperPads"
 hud.ResetOnSpawn = false
 hud.DisplayOrder = 6
+hud.IgnoreGuiInset = true
 hud.Parent = lp:WaitForChild("PlayerGui")
 
 local aimOn, lastFire, reloadGap, cp, cpv = false, -100, 1.35, 0, 0
+local kickApplied, holdWant = 0, false
 local function setZoom(i)
 	lp:SetAttribute("ZoomIndex", math.clamp(i, 1, #Config.ZoomLevels))
 end
@@ -43,7 +45,7 @@ aimRay.FilterType = Enum.RaycastFilterType.Exclude
 local function tryFire(tool)
 	local char, cam, now = lp.Character, ws.CurrentCamera, os.clock()
 	local gap = math.clamp(tool:GetAttribute("FireInterval") or tool:GetAttribute("BoltTime") or Config.MinFireInterval, Config.MinFireInterval, 5)
-	if not (char and cam and tool.Parent == char) or now - lastFire < gap then return end
+	if not (char and cam and tool.Parent == char) or now - lastFire < gap then return false end
 	lastFire, reloadGap = now, gap
 	local ray = cam:ViewportPointToRay(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
 	aimRay.FilterDescendantsInstances = {char, ws:FindFirstChild("SniperFX")}
@@ -57,6 +59,7 @@ local function tryFire(tool)
 			if aimOn then setAim(false) end
 		end)
 	end
+	return true
 end
 
 local function padButton(text, name, pos, size, press)
@@ -87,20 +90,33 @@ local function aimPress(input)
 	if attr("AimMode", "Hold") == "Toggle" then
 		setAim(not aimOn)
 	else
+		holdWant = true
 		setAim(true)
-		onRelease(input, function() setAim(false) end)
+		onRelease(input, function()
+			holdWant = false
+			setAim(false)
+		end)
 	end
 end
 local firePad = padButton("FIRE", "FIRE", ud(1, -30, 0.64, 0), 84, function(input)
 	local tool = toolOf(lp.Character)
 	if not tool then return end
 	if attr("FireScopes", true) then
-		if reloading() then return end
-		setAim(true)
-		onRelease(input, function()
-			local t = toolOf(lp.Character)
-			if t and aimOn then tryFire(t) end
-		end)
+		if aimOn then
+			tryFire(tool)
+			return
+		end
+		if attr("AimMode", "Hold") == "Hold" then
+			holdWant = true
+			setAim(true)
+			onRelease(input, function()
+				holdWant = false
+				local t = toolOf(lp.Character)
+				if aimOn and not (t and tryFire(t)) then setAim(false) end
+			end)
+		elseif not reloading() then
+			setAim(true)
+		end
 	else
 		tryFire(tool)
 	end
@@ -173,7 +189,14 @@ RunService.RenderStepped:Connect(function()
 		if t and hum and hum.Health > 0 and not char:FindFirstChildOfClass("Tool") then hum:EquipTool(t) end
 	end
 	if tool and not aimOn and lastFire > 0 and not reloading() and attr("AimMode", "Hold") == "Hold" and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then setAim(true) end
-	for _, b in padMain do b.Visible = UIS.TouchEnabled and tool ~= nil end
+	if not tool then
+		holdWant = false
+		if aimOn then setAim(false) end
+	elseif holdWant and not aimOn and not reloading() then
+		setAim(true)
+	end
+	firePad.Visible = UIS.TouchEnabled and tool ~= nil
+	aimPad.Visible = UIS.TouchEnabled and tool ~= nil and (not attr("FireScopes", true) or (aimOn and attr("AimMode", "Hold") == "Toggle"))
 	aimPad:SetAttribute("Faded", attr("FireScopes", true))
 	for _, b in padZoom do b.Visible = UIS.TouchEnabled and aimOn end
 end)
@@ -181,7 +204,13 @@ end)
 RunService:BindToRenderStep("SniperCam", Enum.RenderPriority.Camera.Value + 2, function(dt)
 	local cam = ws.CurrentCamera
 	lp:SetAttribute("ReloadP", if toolOf(lp.Character) then (os.clock() - lastFire) / reloadGap else 2)
-	if not cam or not toolOf(lp.Character) then return end
+	if not cam or not toolOf(lp.Character) then
+		if cam and kickApplied ~= 0 then
+			cam.CFrame *= CFrame.Angles(-kickApplied, 0, 0)
+			kickApplied, cp, cpv = 0, 0, 0
+		end
+		return
+	end
 	local base = attr("Fov", 95)
 	local target = base + attr("FovExtra", 0)
 	if aimOn then
@@ -190,5 +219,7 @@ RunService:BindToRenderStep("SniperCam", Enum.RenderPriority.Camera.Value + 2, f
 	cam.FieldOfView += (target - cam.FieldOfView) * (1 - math.exp(-dt * 14))
 	cpv += (-110 * cp - 14 * cpv) * dt
 	cp += cpv * dt
-	cam.CFrame *= CFrame.Angles(cp * 0.06 * math.clamp(cam.FieldOfView / base, 0.25, 1), 0, 0)
+	local kick = cp * 0.06 * math.clamp(cam.FieldOfView / base, 0.25, 1)
+	cam.CFrame *= CFrame.Angles(kick - kickApplied, 0, 0)
+	kickApplied = kick
 end)

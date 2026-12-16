@@ -182,7 +182,9 @@ end
 -- tabs -----------------------------------------------------------------------------
 local pages, tabButtons, activeTab = {}, {}, 1
 local function resetTab()
-	for _, it in TABS[activeTab][2] do put(it[1], defaultOf(it)) end
+	for _, it in TABS[activeTab][2] do
+		if it[4] ~= "e" then put(it[1], defaultOf(it)) end
+	end
 	refresh()
 end
 local function resetCell(parent)
@@ -229,7 +231,7 @@ UIS.InputChanged:Connect(function(i)
 	end
 end)
 UIS.InputEnded:Connect(function(i)
-	if drag and (i == drag.input or i.UserInputType == drag.input.UserInputType) then
+	if drag and (i == drag.input or (drag.input.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseButton1)) then
 		if drag.scroll then drag.scroll.ScrollingEnabled = true end
 		drag = nil
 	end

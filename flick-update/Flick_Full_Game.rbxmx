@@ -2036,13 +2036,21 @@ local function open(player, crateId)
 		return {ok = false, msg = "Not enough cash or still loading"}
 	end
 	local out = {ok = true, crate = crate.id, cat = crate.cat, id = id, name = names[crate.cat .. ":" .. id] or id, tier = tier, dup = false, refund = 0}
-	if bridge:Invoke("owns", player, crate.cat, id) then
-		local price = bridge:Invoke("price", player, crate.cat, id)
-		out.dup = true
-		out.refund = math.floor((if typeof(price) == "number" then price else 0) * REFUND)
-		if out.refund > 0 then bridge:Invoke("refund", player, out.refund) end
-	else
-		bridge:Invoke("grant", player, crate.cat, id)
+	local ok, err = pcall(function()
+		if bridge:Invoke("owns", player, crate.cat, id) then
+			local price = bridge:Invoke("price", player, crate.cat, id)
+			out.dup = true
+			out.refund = math.floor((if typeof(price) == "number" then price else 0) * REFUND)
+			if out.refund > 0 then bridge:Invoke("refund", player, out.refund) end
+		else
+			bridge:Invoke("grant", player, crate.cat, id)
+		end
+	end)
+	if not ok then
+		warn("CrateServer grant failed: " .. tostring(err))
+		bridge:Invoke("refund", player, crate.price)
+		busy[player] = nil
+		return {ok = false, msg = "Could not give the item, you were refunded"}
 	end
 	busy[player] = nil
 	return out
@@ -2779,7 +2787,9 @@ end
 -- tabs -----------------------------------------------------------------------------
 local pages, tabButtons, activeTab = {}, {}, 1
 local function resetTab()
-	for _, it in TABS[activeTab][2] do put(it[1], defaultOf(it)) end
+	for _, it in TABS[activeTab][2] do
+		if it[4] ~= "e" then put(it[1], defaultOf(it)) end
+	end
 	refresh()
 end
 local function resetCell(parent)
@@ -2826,7 +2836,7 @@ UIS.InputChanged:Connect(function(i)
 	end
 end)
 UIS.InputEnded:Connect(function(i)
-	if drag and (i == drag.input or i.UserInputType == drag.input.UserInputType) then
+	if drag and (i == drag.input or (drag.input.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseButton1)) then
 		if drag.scroll then drag.scroll.ScrollingEnabled = true end
 		drag = nil
 	end
@@ -3033,7 +3043,7 @@ RunService:BindToRenderStep("LookControlIn", Enum.RenderPriority.Camera.Value + 
 		end
 	end
 	local newYaw = prevYaw + dYaw * factor + pullYaw
-	local newPitch = math.clamp(prevPitch + dPitch * factor * (if attr("InvertLook", false) then -1 else 1) + pullPitch, -1.45, 1.45)
+	local newPitch = math.clamp(prevPitch + dPitch * factor * (if attr("InvertLook", false) then -1 else 1) + pullPitch, -math.rad(78), math.rad(78))
 	cam.CFrame = CFrame.new(cam.CFrame.Position) * CFrame.fromEulerAnglesYXZ(newPitch, newYaw, 0)
 end)
 
@@ -3115,22 +3125,22 @@ end
 for i = 1, 4 do
 	mk("Frame", {Position = UDim2.fromScale(0, i / 5), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = rgb(255, 255, 255), BackgroundTransparency = 0.9, BorderSizePixel = 0}, dim)
 end
-local bar = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 8), Size = UDim2.fromOffset(640, 42), BackgroundColor3 = rgb(37, 35, 49), BorderSizePixel = 0}, gui)
+local bar = mk("Frame", {ZIndex = 10, AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 8), Size = UDim2.fromOffset(640, 42), BackgroundColor3 = rgb(37, 35, 49), BorderSizePixel = 0}, gui)
 mk("UICorner", {CornerRadius = UDim.new(0, 6)}, bar)
 mk("UIScale", {Scale = 1}, bar)
 mk("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, bar)
 mk("UIPadding", {PaddingLeft = UDim.new(0, 6)}, bar)
-local hint = mk("TextLabel", {AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 56), Size = UDim2.fromOffset(640, 18), BackgroundTransparency = 1, Font = Enum.Font.Montserrat, TextSize = 12, TextColor3 = rgb(197, 195, 208), Text = "Drag buttons to move them. Tap one to change its size or opacity, or hide it."}, gui)
+local hint = mk("TextLabel", {ZIndex = 10, AnchorPoint = Vector2.new(0.5, 0), Position = ud(0.5, 0, 0, 56), Size = UDim2.fromOffset(640, 18), BackgroundTransparency = 1, Font = Enum.Font.Montserrat, TextSize = 12, TextColor3 = rgb(197, 195, 208), Text = "Drag buttons to move them. Tap one to change its size or opacity, or hide it."}, gui)
 local order = 0
 local function tbtn(text, w, color, fn)
 	order += 1
-	local b = mk("TextButton", {LayoutOrder = order, Size = UDim2.fromOffset(w, 30), BackgroundColor3 = color, BorderSizePixel = 0, Font = Enum.Font.Arcade, TextSize = 13, Text = text, TextColor3 = rgb(255, 255, 255), AutoButtonColor = true}, bar)
+	local b = mk("TextButton", {ZIndex = 11, LayoutOrder = order, Size = UDim2.fromOffset(w, 30), BackgroundColor3 = color, BorderSizePixel = 0, Font = Enum.Font.Arcade, TextSize = 13, Text = text, TextColor3 = rgb(255, 255, 255), AutoButtonColor = true}, bar)
 	mk("UICorner", {CornerRadius = UDim.new(0, 4)}, b)
 	b.Activated:Connect(fn)
 	return b
 end
 local GREY = rgb(65, 62, 85)
-local info = mk("TextLabel", {LayoutOrder = 0, Size = UDim2.fromOffset(120, 30), BackgroundTransparency = 1, Font = Enum.Font.Arcade, TextSize = 12, TextColor3 = rgb(255, 255, 255), Text = "Tap a button", TextWrapped = true}, bar)
+local info = mk("TextLabel", {ZIndex = 11, LayoutOrder = 0, Size = UDim2.fromOffset(120, 30), BackgroundTransparency = 1, Font = Enum.Font.Arcade, TextSize = 12, TextColor3 = rgb(255, 255, 255), Text = "Tap a button", TextWrapped = true}, bar)
 
 local refreshProxies
 local function refreshInfo()
@@ -3177,8 +3187,16 @@ end)
 tbtn("Save", 56, rgb(42, 169, 60), function()
 	local str = serialize()
 	lp:SetAttribute("BtnLayout", str)
-	local remote = RS:FindFirstChild("SaveSettings")
-	if remote then remote:FireServer({BtnLayout = str}) end
+	task.spawn(function()
+		local remote = RS:WaitForChild("SaveSettings", 10)
+		local t0 = os.clock()
+		while lp:GetAttribute("SettingsLoaded") ~= true and os.clock() - t0 < 10 do task.wait(0.25) end
+		if remote then
+			remote:FireServer({BtnLayout = str})
+			task.wait(1)
+			remote:FireServer({BtnLayout = str})
+		end
+	end)
 	close()
 end)
 
@@ -3201,7 +3219,7 @@ function refreshProxies()
 			f.InputBegan:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 					selected = r.name
-					dragging = {input = input, start = input.Position, dx = s.dx, dy = s.dy, state = s}
+					dragging = {input = input, start = input.Position, dx = s.dx, dy = s.dy, state = s, cx = cx, cy = cy}
 					refreshInfo()
 				end
 			end)
@@ -3215,14 +3233,12 @@ UIS.InputChanged:Connect(function(input)
 	if not dragging then return end
 	if input == dragging.input or (dragging.input.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement) then
 		local d = input.Position - dragging.start
-		dragging.state.dx, dragging.state.dy = math.floor(dragging.dx + d.X), math.floor(dragging.dy + d.Y)
-		local name = selected
-		local p = name and proxies[name]
-		if p then
-			local startPos = p.frame.Position
-			p.frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + (dragging.state.dx - (dragging.lastDx or dragging.dx)), startPos.Y.Scale, startPos.Y.Offset + (dragging.state.dy - (dragging.lastDy or dragging.dy)))
-			dragging.lastDx, dragging.lastDy = dragging.state.dx, dragging.state.dy
-		end
+		local size = gui.AbsoluteSize
+		local dX = math.clamp(d.X, 24 - dragging.cx, size.X - 24 - dragging.cx)
+		local dY = math.clamp(d.Y, 24 - dragging.cy, size.Y - 24 - dragging.cy)
+		dragging.state.dx, dragging.state.dy = math.floor(dragging.dx + dX), math.floor(dragging.dy + dY)
+		local p = selected and proxies[selected]
+		if p then p.frame.Position = UDim2.fromOffset(dragging.cx + dX, dragging.cy + dY) end
 	end
 end)
 UIS.InputEnded:Connect(function(input)
@@ -3363,9 +3379,11 @@ local hud = Instance.new("ScreenGui")
 hud.Name = "SniperPads"
 hud.ResetOnSpawn = false
 hud.DisplayOrder = 6
+hud.IgnoreGuiInset = true
 hud.Parent = lp:WaitForChild("PlayerGui")
 
 local aimOn, lastFire, reloadGap, cp, cpv = false, -100, 1.35, 0, 0
+local kickApplied, holdWant = 0, false
 local function setZoom(i)
 	lp:SetAttribute("ZoomIndex", math.clamp(i, 1, #Config.ZoomLevels))
 end
@@ -3384,7 +3402,7 @@ aimRay.FilterType = Enum.RaycastFilterType.Exclude
 local function tryFire(tool)
 	local char, cam, now = lp.Character, ws.CurrentCamera, os.clock()
 	local gap = math.clamp(tool:GetAttribute("FireInterval") or tool:GetAttribute("BoltTime") or Config.MinFireInterval, Config.MinFireInterval, 5)
-	if not (char and cam and tool.Parent == char) or now - lastFire < gap then return end
+	if not (char and cam and tool.Parent == char) or now - lastFire < gap then return false end
 	lastFire, reloadGap = now, gap
 	local ray = cam:ViewportPointToRay(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
 	aimRay.FilterDescendantsInstances = {char, ws:FindFirstChild("SniperFX")}
@@ -3398,6 +3416,7 @@ local function tryFire(tool)
 			if aimOn then setAim(false) end
 		end)
 	end
+	return true
 end
 
 local function padButton(text, name, pos, size, press)
@@ -3428,8 +3447,12 @@ local function aimPress(input)
 	if attr("AimMode", "Hold") == "Toggle" then
 		setAim(not aimOn)
 	else
+		holdWant = true
 		setAim(true)
-		onRelease(input, function() setAim(false) end)
+		onRelease(input, function()
+			holdWant = false
+			setAim(false)
+		end)
 	end
 end
 local firePad = padButton("FIRE", "FIRE", ud(1, -30, 0.64, 0), 84, function(input)
@@ -3440,13 +3463,16 @@ local firePad = padButton("FIRE", "FIRE", ud(1, -30, 0.64, 0), 84, function(inpu
 			tryFire(tool)
 			return
 		end
-		if reloading() then return end
-		setAim(true)
 		if attr("AimMode", "Hold") == "Hold" then
+			holdWant = true
+			setAim(true)
 			onRelease(input, function()
+				holdWant = false
 				local t = toolOf(lp.Character)
-				if t and aimOn then tryFire(t) end
+				if aimOn and not (t and tryFire(t)) then setAim(false) end
 			end)
+		elseif not reloading() then
+			setAim(true)
 		end
 	else
 		tryFire(tool)
@@ -3520,6 +3546,12 @@ RunService.RenderStepped:Connect(function()
 		if t and hum and hum.Health > 0 and not char:FindFirstChildOfClass("Tool") then hum:EquipTool(t) end
 	end
 	if tool and not aimOn and lastFire > 0 and not reloading() and attr("AimMode", "Hold") == "Hold" and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then setAim(true) end
+	if not tool then
+		holdWant = false
+		if aimOn then setAim(false) end
+	elseif holdWant and not aimOn and not reloading() then
+		setAim(true)
+	end
 	firePad.Visible = UIS.TouchEnabled and tool ~= nil
 	aimPad.Visible = UIS.TouchEnabled and tool ~= nil and (not attr("FireScopes", true) or (aimOn and attr("AimMode", "Hold") == "Toggle"))
 	aimPad:SetAttribute("Faded", attr("FireScopes", true))
@@ -3529,7 +3561,13 @@ end)
 RunService:BindToRenderStep("SniperCam", Enum.RenderPriority.Camera.Value + 2, function(dt)
 	local cam = ws.CurrentCamera
 	lp:SetAttribute("ReloadP", if toolOf(lp.Character) then (os.clock() - lastFire) / reloadGap else 2)
-	if not cam or not toolOf(lp.Character) then return end
+	if not cam or not toolOf(lp.Character) then
+		if cam and kickApplied ~= 0 then
+			cam.CFrame *= CFrame.Angles(-kickApplied, 0, 0)
+			kickApplied, cp, cpv = 0, 0, 0
+		end
+		return
+	end
 	local base = attr("Fov", 95)
 	local target = base + attr("FovExtra", 0)
 	if aimOn then
@@ -3538,7 +3576,9 @@ RunService:BindToRenderStep("SniperCam", Enum.RenderPriority.Camera.Value + 2, f
 	cam.FieldOfView += (target - cam.FieldOfView) * (1 - math.exp(-dt * 14))
 	cpv += (-110 * cp - 14 * cpv) * dt
 	cp += cpv * dt
-	cam.CFrame *= CFrame.Angles(cp * 0.06 * math.clamp(cam.FieldOfView / base, 0.25, 1), 0, 0)
+	local kick = cp * 0.06 * math.clamp(cam.FieldOfView / base, 0.25, 1)
+	cam.CFrame *= CFrame.Angles(kick - kickApplied, 0, 0)
+	kickApplied = kick
 end)
 ]]></ProtectedString></Properties>
 </Item>
@@ -5263,6 +5303,7 @@ drawCards = function()
 	end
 end
 
+local token = 0
 openCrate.Activated:Connect(function()
 	local crate = crates[selected]
 	if busy or not crate or not crateRF then return end
@@ -5271,32 +5312,41 @@ openCrate.Activated:Connect(function()
 		return
 	end
 	busy = true
-	say("", DIM)
-	task.delay(25, function() busy = false end)
+	token += 1
+	local mine = token
+	say("Opening...", DIM)
+	task.delay(25, function()
+		if token == mine then busy = false end
+	end)
+	local function fail(msg)
+		if token == mine then busy = false end
+		say(msg, BAD)
+	end
 	local ok, res = pcall(function() return crateRF:InvokeServer("open", crate.id) end)
-	if ok and typeof(res) == "table" and res.ok == true then
+	if not (ok and typeof(res) == "table" and res.ok == true) then
+		fail(if ok and typeof(res) == "table" and res.msg then res.msg else "No answer from the server")
+		return
+	end
+	say("", DIM)
+	local ok2, err = pcall(function()
 		local pool = {}
 		for _, tr in crate.tiers do
 			for _, it in tr.items do table.insert(pool, {tier = tr.name, item = items[crate.cat .. ":" .. it.id]}) end
 		end
 		res.item = items[res.cat .. ":" .. res.id]
-		local ev = RS:FindFirstChild("CrateReelPlay")
-		if ev then
-			local before = lp:GetAttribute("ReelShown")
-			ev:Fire(res, pool)
-			task.delay(1.5, function()
-				if busy and lp:GetAttribute("ReelShown") == before then
-					busy = false
-					say("Won " .. tostring(res.name) .. " (" .. tostring(res.tier) .. "). The reel animation failed to start, check Output.", BAD)
-				end
-			end)
-		else
-			busy = false
-			say("Crate opened: " .. res.name .. ". CrateReel script is missing.", BAD)
-		end
-	else
-		busy = false
-		say(if ok and typeof(res) == "table" and res.msg then res.msg else "No answer from the server", BAD)
+		local ev = RS:WaitForChild("CrateReelPlay", 3)
+		if not ev then error("CrateReel script is missing") end
+		local before = lp:GetAttribute("ReelShown")
+		ev:Fire(res, pool)
+		task.delay(1.5, function()
+			if token == mine and busy and lp:GetAttribute("ReelShown") == before then
+				fail("Won " .. tostring(res.name) .. " (" .. tostring(res.tier) .. "). The reel failed to start, check Output.")
+			end
+		end)
+	end)
+	if not ok2 then
+		warn("CrateClient: " .. tostring(err))
+		fail("Won " .. tostring(res.name) .. " (" .. tostring(res.tier) .. "). The reel failed: " .. tostring(err))
 	end
 end)
 
@@ -5344,7 +5394,8 @@ task.spawn(function()
 end)
 ]]></ProtectedString></Properties>
 </Item>
-<Item class="LocalScript" referent="RBX00000027"><Properties><string name="Name">CrateReel</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+<Item class="LocalScript" referent="RBX00000027"><Properties><string name="Name">CrateReel</string><ProtectedString name="Source"><![CDATA[local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local TS = game:GetService("TweenService")
 local lp = Players.LocalPlayer
@@ -5417,11 +5468,17 @@ local function play(res, pool)
 	strip.Position = UDim2.fromOffset(0, 0)
 	resultLabel.Text, subLabel.Text = "", ""
 	equipBtn.Visible, doneBtn.Visible, reel.Visible = false, false, true
-	local half = clip.AbsoluteSize.X / 2
+	RunService.RenderStepped:Wait()
+	local width = clip.AbsoluteSize.X
+	if width <= 0 then width = panel.AbsoluteSize.X - 20 end
+	local half = width / 2
 	local target = half - ((winIndex - 1) * 106 + 50) + math.random(-30, 30)
 	local tw = TS:Create(strip, TweenInfo.new(4.5, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {Position = UDim2.fromOffset(target, 0)})
 	tw:Play()
-	tw.Completed:Wait()
+	local finished = false
+	tw.Completed:Once(function() finished = true end)
+	local t0 = os.clock()
+	while not finished and os.clock() - t0 < 6 do task.wait(0.1) end
 	local color = TIER[res.tier] or WHITE
 	resultLabel.Text, resultLabel.TextColor3 = res.tier .. ": " .. string.upper(res.name), color
 	if res.dup then
